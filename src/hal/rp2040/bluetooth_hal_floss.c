@@ -2368,6 +2368,9 @@ static bool _bt_hal_mode_apply(void)
     if (_mode_dongle)
         return _bt_hal_dongle_apply();
 #endif
+    if (!_bt_hal_hid)
+        return false;
+
     floss_hid_config_defaults(&_hid_cfg);
     _hid_cfg.name = _bt_hal_hid->name;
     _hid_cfg.report_descriptor = _bt_hal_hid->hid_report_descriptor;
