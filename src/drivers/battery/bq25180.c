@@ -117,62 +117,20 @@ static bool bq25180_is_present(void)
 
 battery_status_s battery_driver_get_status(void)
 {
-    uint8_t i2c = _bus();
+    battery_status_s status = {0};
+    uint8_t reg = BQ25180_REG_STATUS_0;
+    bq25180_status_0_s raw = {0};
+    if (i2c_hal_write_read_timeout_us(_bus(), BQ25180_SLAVE_ADDRESS, &reg, 1, &raw.status,
+                                     1, 1000) != 1)
+        return status;
 
-    static battery_status_s status = {0};
-
-    bq25180_status_0_s this_status_0 = {0};
-    bq25180_status_1_s this_status_1 = {0};
-
-    uint8_t _getstatus[1] = {BQ25180_REG_STATUS_0};
-    uint8_t _readstatus[1] = {0};
-    int ret = i2c_hal_write_read_timeout_us(i2c, BQ25180_SLAVE_ADDRESS, _getstatus, 1, _readstatus, 1, 1000);
-
-    if(ret==1)
+    status.connected = true;
+    status.plugged = raw.vin_power_good;
+    if (status.plugged && !_charge_disabled)
     {
-        status.connected = true;
-
-        this_status_0.status = _readstatus[0];
-        
-        // First, get our plug status
-        if(this_status_0.vin_power_good)
-        {
-            status.plugged = true;
-        }
-        else
-        {
-            status.plugged = false;
-        }
-
-        // Process any changes to status
-        switch(this_status_0.charge_stat)
-        {
-            case 0b00:
-                // We only get this status while charging is enabled
-                status.charging = false;
-            break;
-
-            case 0b01:
-            case 0b10:
-                // Reset charging_done
-                status.charging_done = false;
-                status.charging = true;
-            break;
-
-            case 0b11:
-                if(_charge_disabled)
-                {
-                    status.charging = false;
-                }
-                else
-                {
-                    status.charging_done = true;
-                    status.charging = false;
-                }
-            break;
-        }   
+        status.charging = raw.charge_stat == 1 || raw.charge_stat == 2;
+        status.charging_done = raw.charge_stat == 3;
     }
-    
     return status;
 }
 
@@ -292,74 +250,27 @@ static bool bq25180_configure_external_power(void)
     if (i2c_hal_write_timeout_us(i2c, BQ25180_SLAVE_ADDRESS, sys_reg, 2, false, 32000) != 2)
         return false;
 
-    _charge_disabled = true;
-    const uint8_t ichg[2] = {BQ25180_REG_ICHG_CTRL, 0b10000101};
-    if (i2c_hal_write_timeout_us(i2c, BQ25180_SLAVE_ADDRESS, ichg, 2, false, 32000) != 2)
-        return false;
-
-    return true;
+    return battery_driver_set_charge_rate(0);
 }
 
 bool battery_driver_set_charge_rate(uint16_t rate_ma)
 {
-    uint8_t i2c = _bus();
-
-    // Default is 0x5
-    uint8_t code = 0x5;
-    uint16_t rate = rate_ma;
-
-    uint8_t write[2] = {BQ25180_REG_ICHG_CTRL, code};
-
-    if(!rate_ma) // Charging disabled
-    {
-        _charge_disabled = true;
-        write[1] = 0b10000101;
-
-        int ret = i2c_hal_write_timeout_us(i2c, BQ25180_SLAVE_ADDRESS, write, 2, false, BQ25180_I2C_TIMEOUT_US);
-        if(ret==2) 
-        {
-            return true;
-        }
-        else 
-        {
-            return false;
-        }
-    }
+    uint8_t code;
+    if (rate_ma == 0)
+        code = BQ25180_ICHG_CHG_DIS | 5;
+    else if (rate_ma < 5)
+        return false;
+    else if (rate_ma < 40)
+        code = rate_ma > 35 ? 30 : rate_ma - 5;
     else
-    {
-        _charge_disabled = false;
-        if (rate_ma <= 35)
-        {
-            // CODE + 5 = rate
-            code = rate - 5;
-            write[1] = code;
-        }
-        else
-        {
-            if (rate > 350) // Safety cap at 350mA charge rate
-            {
-                rate = 350;
-            }
+        code = 31 + ((rate_ma > 350 ? 350 : rate_ma) - 40) / 10;
 
-            // 40 + ((CODE-31)*10) = rate
-            code = ((rate - 40) / 10) + 31;
-            write[1] = code;
-
-            int ret = i2c_hal_write_timeout_us(i2c, BQ25180_SLAVE_ADDRESS, write, 2, false, BQ25180_I2C_TIMEOUT_US);
-            if(ret==2) 
-            {
-                return true;
-            }
-            else 
-            {
-                return false;
-            }
-            
-        }
-    }
-
-    // Should never reach here... 
-    return false;
+    const uint8_t write[] = {BQ25180_REG_ICHG_CTRL, code};
+    if (i2c_hal_write_timeout_us(_bus(), BQ25180_SLAVE_ADDRESS, write, sizeof(write),
+                                 false, BQ25180_I2C_TIMEOUT_US) != sizeof(write))
+        return false;
+    _charge_disabled = rate_ma == 0;
+    return true;
 }
 
 bool battery_driver_set_ship_mode(void)

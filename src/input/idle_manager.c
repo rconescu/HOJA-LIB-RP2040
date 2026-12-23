@@ -11,6 +11,11 @@
 volatile bool _reset_state = false;
 bool _idle_active = false;
 
+bool idle_manager_is_idle(void)
+{
+    return _idle_active;
+}
+
 // Call this for any function that should help keep
 // the idle state from activating
 

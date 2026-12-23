@@ -3,6 +3,7 @@
 #include "devices/battery.h"
 #include "devices/fuelgauge.h"
 #include "devices/rgb.h"
+#include "input/idle_manager.h"
 
 #include "utilities/crosscore_utils.h"
 #include "hoja.h"
@@ -17,39 +18,16 @@ fuelgauge_status_s _sysfuel = {.connected=false, .percent=100};
 
 // Critical power shutdown function
 #define CRITICAL_SHUTDOWN_TIMEOUT_US 6500 * 1000 // 6.5 seconds
-#define DISCONNECT_TIMEOUT_US 30 * 1000 * 1000 // 30 second timeout to shut down when disconnected
-bool _shutdown_timeout_initiated = false;
-int  _shutdown_timeout_reset = 0;
-bool _shutdown_lockout = false;
-void sysmon_set_critical_shutdown(void);
+static bool _shutdown_timeout_initiated;
+static uint64_t _critical_deadline_us;
+static bool _shutdown_lockout;
+static bool _previous_pulse_set;
+static rgb_s _previous_pulse;
 
 void sysmon_init()
 {
     battery_get_status(&_sysbattery);
     fuelgauge_get_status(&_sysfuel);
-}
-
-typedef enum
-{
-    SYSMON_EVT_UNPLUG,
-    SYSMON_EVT_PLUG,
-} sysmon_evt_t;
-
-void _sysmon_event_handler(int evt)
-{
-    switch(evt)
-    {
-        // 5V source plugged
-        case SYSMON_EVT_PLUG:
-
-        break;
-
-        // 5V source unplugged
-        case SYSMON_EVT_UNPLUG:
-        _shutdown_lockout = true;
-        hoja_deinit(hoja_shutdown);
-        break;
-    }
 }
 
 void sysmon_shutdown()
@@ -61,7 +39,7 @@ void sysmon_task(uint64_t timestamp)
 {
     if(_shutdown_lockout) return;
 
-    if(!_sysbattery.connected) return;
+    if(!battery_init_complete()) return;
 
 #if !defined(HOJA_TRANSPORT_BT_DRIVER) && !defined(HOJA_TRANSPORT_DONGLE_DRIVER)
     // A battery but no wireless mode: off the cable there is nothing to connect to
@@ -75,35 +53,56 @@ void sysmon_task(uint64_t timestamp)
 
     if(_shutdown_timeout_initiated)
     {
-        static uint64_t critical_deadline_us = 0;
-
-        if(_shutdown_timeout_reset == 1)
+        // A fresh PMIC reply can cancel a low-battery shutdown if external
+        // power arrives during the warning. A failed read cannot cancel it.
+        battery_status_s current;
+        battery_update_status();
+        battery_get_status(&current);
+        if (current.connected && current.plugged)
         {
-            critical_deadline_us = timestamp + CRITICAL_SHUTDOWN_TIMEOUT_US;
-            _shutdown_timeout_reset = 2;
+            _sysbattery = current;
+            _shutdown_timeout_initiated = false;
+            _critical_deadline_us = 0;
+            if (_previous_pulse_set)
+                rgb_set_pulsing(_previous_pulse);
+            else
+                rgb_clear_pulsing();
+            rgb_set_idle(idle_manager_is_idle());
+            return;
         }
 
-        if(timestamp >= critical_deadline_us)
+        if (!_critical_deadline_us)
+            _critical_deadline_us = timestamp + CRITICAL_SHUTDOWN_TIMEOUT_US;
+
+        if(timestamp >= _critical_deadline_us)
         {
             _shutdown_lockout = true;
             hoja_deinit(hoja_shutdown);
         }
 
-        // Do not run any other sysmon tasks
-        // during critical power shutdown
         return;
     }
 
     static bool flipflop = false;
 
-    static battery_status_s tmp_battery;
     static fuelgauge_status_s tmp_fuel;
 
     // Flip between updating battery and fuel gauge status
     if(flipflop)
     {
+        battery_status_s current;
         battery_update_status();
-        battery_get_status(&tmp_battery);
+        battery_get_status(&current);
+        if (current.connected)
+        {
+            if (_sysbattery.plugged && !current.plugged)
+            {
+                _shutdown_lockout = true;
+                hoja_deinit(hoja_shutdown);
+                return;
+            }
+            _sysbattery = current;
+        }
     }
     else
     {
@@ -112,27 +111,9 @@ void sysmon_task(uint64_t timestamp)
     }
     flipflop = !flipflop;
 
-    // PMIC is functional
-    if(tmp_battery.connected)
-    {
-        if(_sysbattery.plugged && !tmp_battery.plugged)
-        {
-            // UNPLUG EVENT
-            _sysmon_event_handler(SYSMON_EVT_UNPLUG);
-            return;
-        }
-        else if(!_sysbattery.plugged && tmp_battery.plugged)
-        {
-            // PLUG EVENT
-            _sysmon_event_handler(SYSMON_EVT_PLUG);
-        }
-
-        _sysbattery = tmp_battery;
-    }
-
     // PMIC and Fuel Gauge need to be present to
     // utilize the fuel gauge status
-    if(tmp_battery.connected && tmp_fuel.connected)
+    if(_sysbattery.connected && tmp_fuel.connected)
     {
         _sysfuel = tmp_fuel;
 
@@ -156,9 +137,10 @@ void sysmon_set_critical_shutdown(void)
 {
     if(_shutdown_timeout_initiated) return;
 
+    _previous_pulse_set = rgb_get_pulsing(&_previous_pulse);
     rgb_set_idle(true);
     rgb_set_pulsing(COLOR_RED);
 
     _shutdown_timeout_initiated = true;
-    _shutdown_timeout_reset = 1;
+    _critical_deadline_us = 0;
 }
