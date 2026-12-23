@@ -10,6 +10,8 @@ typedef struct
     uint8_t percent; // Percent 0-100
     uint8_t simple;  // 0-4 level (0: Empty, 1: Critical, 2: Low, 3: Med, 4: Full)
     bool discharge_only; // Set this flag if we only get accurate levels during discharge
+    bool display_available; // The driver has a recent filtered display sample
+    uint8_t display_percent; // For display only. Power protection uses percent.
 } fuelgauge_status_s;
 
 typedef enum 

@@ -2,6 +2,7 @@
 
 #if defined(HOJA_TRANSPORT_BT_DRIVER) && (HOJA_TRANSPORT_BT_DRIVER==BT_DRIVER_ESP32HCI)
 #include "drivers/bluetooth/esp32_hci.h"
+#include "drivers/bluetooth/esp32_battery.h"
 #include "drivers/bluetooth/hlink.h"
 
 #include <stdio.h>
@@ -77,6 +78,12 @@ static bool _esp32_version_read = false;
 // The address the radio runs with
 static uint8_t _radio_mac[6];
 static volatile uint16_t _battery_mv = 0;
+#if defined(HOJA_SWITCH_BATTERY_TELEMETRY)
+#define BATTERY_DISPLAY_MAX_AGE_MS 4000u
+static esp32_battery_display_s _battery_display;
+static volatile uint32_t _battery_display_ms;
+static volatile uint8_t _battery_display_percent_plus_one;
+#endif
 
 // Link engine: one exchange is a write of our frame, then a read of the ESP32's.
 // DMA moves the bytes; the read's completion interrupt starts the next exchange.
@@ -714,7 +721,20 @@ static void _handle_ctrl(const uint8_t *msg, uint16_t len)
 
         case HLINK_CTRL_BATTERY:
         if(len >= 3)
-            _battery_mv = (msg[1] << 8) | msg[2];
+        {
+            uint16_t mv = (msg[1] << 8) | msg[2];
+            _battery_mv = mv;
+#if defined(HOJA_SWITCH_BATTERY_TELEMETRY)
+            uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+            if (now_ms - _battery_display_ms >= BATTERY_DISPLAY_MAX_AGE_MS)
+                _battery_display.initialized = false;
+            if (esp32_battery_display_add(&_battery_display, mv))
+            {
+                _battery_display_percent_plus_one = _battery_display.percent + 1u;
+                _battery_display_ms = now_ms;
+            }
+#endif
+        }
         break;
 
         #if ESP32_HCI_CONSOLE
@@ -1357,28 +1377,6 @@ const char *bluetooth_driver_part_code(void)
 #if defined(HOJA_FUELGAUGE_DRIVER) && (HOJA_FUELGAUGE_DRIVER == FUELGAUGE_DRIVER_ESP32)
 
 // Single-cell Li-ion, mV to percent
-static const uint16_t _fg_curve[][2] = {
-    {4150, 100}, {4050, 90}, {3970, 80}, {3900, 70}, {3840, 60}, {3790, 50},
-    {3750, 40}, {3710, 30}, {3670, 20}, {3600, 10}, {3450, 5}, {3300, 0},
-};
-
-static uint8_t _fg_percent(uint16_t mv)
-{
-    const int n = sizeof(_fg_curve) / sizeof(_fg_curve[0]);
-    if(mv >= _fg_curve[0][0]) return 100;
-
-    for(int i = 1; i < n; i++)
-    {
-        if(mv >= _fg_curve[i][0])
-        {
-            uint16_t v0 = _fg_curve[i][0], v1 = _fg_curve[i - 1][0];
-            uint16_t p0 = _fg_curve[i][1], p1 = _fg_curve[i - 1][1];
-            return p0 + ((uint32_t)(mv - v0) * (p1 - p0)) / (v1 - v0);
-        }
-    }
-    return 0;
-}
-
 bool fuelgauge_driver_init(uint16_t capacity_mah)
 {
     (void)capacity_mah;
@@ -1390,8 +1388,16 @@ fuelgauge_status_s fuelgauge_driver_get_status(void)
     fuelgauge_status_s status = {0};
     uint16_t mv = _battery_mv;
     status.connected = mv != 0;
-    status.percent = mv ? _fg_percent(mv) : 100;
+    status.percent = mv ? esp32_battery_percent(mv) : 100;
     status.discharge_only = true; // Charging raises the voltage
+#if defined(HOJA_SWITCH_BATTERY_TELEMETRY)
+    uint32_t sampled_ms = _battery_display_ms;
+    uint8_t display_percent = _battery_display_percent_plus_one;
+    status.display_available = display_percent != 0 &&
+        to_ms_since_boot(get_absolute_time()) - sampled_ms < BATTERY_DISPLAY_MAX_AGE_MS;
+    if (status.display_available)
+        status.display_percent = display_percent - 1u;
+#endif
     return status;
 }
 

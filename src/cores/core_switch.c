@@ -25,6 +25,7 @@
 #include "hoja.h"
 
 #include "devices_shared_types.h"
+#include "board_config.h"
 
 #define CORE_SWITCH_CLAMP(val, min, max) ((val) < (min) ? (min) : ((val) > (max) ? (max) : (val)))
 
@@ -164,6 +165,7 @@ void ns_api_hook_get_input(ns_input_s *out)
     out->rs_y = (uint16_t)CORE_SWITCH_CLAMP(ry, 0, 4095);
 }
 
+#if !defined(HOJA_SWITCH_BATTERY_TELEMETRY)
 void ns_api_hook_get_powerstatus(ns_powerstatus_s *out)
 {
     if (!out)
@@ -224,6 +226,7 @@ void ns_api_hook_get_powerstatus(ns_powerstatus_s *out)
         out->power_source = NS_POWERSRC_EXTERNAL;
     }
 }
+#endif
 
 void ns_api_hook_set_led(int player_leds)
 {
