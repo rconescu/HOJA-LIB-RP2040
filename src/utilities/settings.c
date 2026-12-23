@@ -417,70 +417,33 @@ void settings_reinit_block(cfg_block_t block)
     }
 }
 
-void settings_write_config_block(cfg_block_t block, const uint8_t *data)
+void settings_write_config_block(cfg_block_t block, const uint8_t *data, uint32_t size)
 {
-    uint8_t write_size = data[BLOCK_CHUNK_SIZE_IDX];
-    uint8_t write_idx = data[BLOCK_CHUNK_PART_IDX];
-
-    bool completed = false;
-    bool write = false;
-    
-    if(write_idx==0xFF)
-        completed = true;
-
-    if(write_size>0)
-        write = true;
-
-    uint8_t *write_to_ptr = NULL;
-
-    switch(block)
-    {
-        default:
+    if (size < BLOCK_CHUNK_BEGIN_IDX)
         return;
 
-        case CFG_BLOCK_GAMEPAD:
-            write_to_ptr = live_settings.gamepad_configuration_block;
-        break;
+    uint8_t *destination;
+    uint32_t block_size;
+    if (!settings_config_block_bytes(block, &destination, &block_size))
+        return;
 
-        case CFG_BLOCK_HOVER:
-            write_to_ptr = live_settings.hover_configuration_block;
-        break;
-
-        case CFG_BLOCK_ANALOG:
-            write_to_ptr = live_settings.analog_configuration_block;
-        break;
-
-        case CFG_BLOCK_RGB:
-            write_to_ptr = live_settings.rgb_configuration_block;
-        break;
-
-        case CFG_BLOCK_TRIGGER:
-            write_to_ptr = live_settings.trigger_configuration_block;
-        break;
-
-        case CFG_BLOCK_IMU:
-            write_to_ptr = live_settings.imu_configuration_block;
-        break;
-
-        case CFG_BLOCK_HAPTIC:
-            write_to_ptr = live_settings.haptic_configuration_block;
-        break;
-
-        case CFG_BLOCK_USER:
-            write_to_ptr = live_settings.user_configuration_block;
-        break;
-
-        case CFG_BLOCK_INPUT:
-            write_to_ptr = live_settings.input_configuration_block;
-        break;
+    const uint8_t write_size = data[BLOCK_CHUNK_SIZE_IDX];
+    const uint8_t write_idx = data[BLOCK_CHUNK_PART_IDX];
+    if (write_idx == 0xFF)
+    {
+        if (write_size == 0)
+            settings_reinit_block(block);
+        return;
     }
 
-    if (completed)
-        settings_reinit_block(block);
+    const uint32_t offset = BLOCK_CHUNK_MAX * write_idx;
+    if (write_size == 0 || write_size > BLOCK_CHUNK_MAX ||
+        write_size > size - BLOCK_CHUNK_BEGIN_IDX ||
+        offset >= block_size || write_size > block_size - offset)
+        return;
 
-    if(write) memcpy(&(write_to_ptr[BLOCK_CHUNK_MAX*write_idx]), &(data[BLOCK_CHUNK_BEGIN_IDX]), write_size);
-
-    if(block == CFG_BLOCK_INPUT && write)
+    memcpy(destination + offset, data + BLOCK_CHUNK_BEGIN_IDX, write_size);
+    if (block == CFG_BLOCK_INPUT)
         anm_authentic_refresh();
 }
 

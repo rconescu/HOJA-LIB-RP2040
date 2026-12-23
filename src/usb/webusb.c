@@ -257,9 +257,12 @@ void webusb_send_rawinput(uint64_t timestamp)
     }
 }
 
-void webusb_command_confirm_cb(cfg_block_t config_block, uint8_t cmd, bool success, uint8_t *data, uint32_t size)
+void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success, uint8_t *data, uint32_t size)
 {
     uint8_t cmd_confirm_buffer[64] = {0x00};
+    if (size > sizeof(cmd_confirm_buffer) - 4 || (size && !data))
+        return;
+
     cmd_confirm_buffer[0] = WEBUSB_ID_CONFIG_COMMAND;
     cmd_confirm_buffer[1] = config_block;
     cmd_confirm_buffer[2] = cmd;
@@ -299,6 +302,9 @@ static void _webusb_send_fingerprints(void)
 
 void webusb_command_handler(uint8_t *data, uint32_t size)
 {
+    if (!data || size == 0)
+        return;
+
     // The app's motion view wants standard IMU data. Through the dongle or BLE a game may be using
     // the IMU in another mode (a Switch's quaternions), so leave it be.
     if (!_ready_to_go && (_webusb_sink == &_webusb_usb_sink))
@@ -311,19 +317,23 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
     switch(data[0])
     {
         case WEBUSB_ID_READ_CONFIG_BLOCK:
-            settings_return_config_block(data[1], webusb_send_bulk);
+            if (size >= 2)
+                settings_return_config_block(data[1], webusb_send_bulk);
         break;
 
         case WEBUSB_ID_WRITE_CONFIG_BLOCK:
-            settings_write_config_block(data[1], data);
+            if (size >= 4)
+                settings_write_config_block(data[1], data, size);
         break;
 
         case WEBUSB_ID_READ_STATIC_BLOCK:
-            static_config_read_block(data[1], webusb_send_bulk);
+            if (size >= 2)
+                static_config_read_block(data[1], webusb_send_bulk);
         break;
 
         case WEBUSB_ID_CONFIG_COMMAND:
-            settings_config_command(data[1], data[2], size > 3 ? data[3] : 0xFF);
+            if (size >= 3)
+                settings_config_command(data[1], data[2], size > 3 ? data[3] : 0xFF);
         break;
 
         case WEBUSB_ID_BLOCK_FINGERPRINTS:
@@ -335,6 +345,8 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
         break;
 
         case WEBUSB_ID_INPUT_COMMAND:
+            if (size < 3)
+                break;
             switch(data[1])
             {
                 case 0:
@@ -344,7 +356,8 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
 
                 case 1:
                 // Change focused input ID
-                _webusb_focused_hover = data[2];
+                if (data[2] < MAPPER_INPUT_COUNT)
+                    _webusb_focused_hover = data[2];
                 break;
 
                 case 2:
