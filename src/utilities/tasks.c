@@ -131,8 +131,10 @@ void tasks_diag_take_worst(const char **name1, uint32_t *us1, const char **name2
     _diag_worst_us[0] = _diag_worst_us[1] = 0;
 }
 #define TASKS_DIAG_NOTE(task, us) _tasks_diag_note((task), (us))
+#define TASKS_DIAG_ENABLED true
 #else
 #define TASKS_DIAG_NOTE(task, us) ((void)0)
+#define TASKS_DIAG_ENABLED false
 #endif
 
 static void _tasks_reset_sm(void)
@@ -167,23 +169,25 @@ static bool _tasks_interval_due(const task_s *task, uint64_t now_us)
     return now_us > (task->last_run_us + task->optional_interval_us);
 }
 
+static void _tasks_run_at(task_s *task, uint64_t start_us, bool update_max_runtime)
+{
+    task->fn(start_us);
+    task->last_run_us = start_us;
+
+    if (update_max_runtime || TASKS_DIAG_ENABLED)
+    {
+        uint64_t runtime_us = sys_hal_now_us() - start_us;
+        TASKS_DIAG_NOTE(task, runtime_us);
+        if (update_max_runtime && runtime_us > task->max_runtime_us)
+            task->max_runtime_us = runtime_us;
+    }
+}
+
 static bool _tasks_force_run(task_s *task, bool update_max_runtime)
 {
     if(!_tasks_runnable(task)) return false;
 
-    uint64_t start_us = sys_hal_now_us();
-    task->fn(start_us);
-    uint64_t end_us = sys_hal_now_us();
-    task->last_run_us = start_us;
-    TASKS_DIAG_NOTE(task, end_us - start_us);
-
-    if(!update_max_runtime) return true;
-
-    uint64_t runtime_us = end_us - start_us;
-    if(runtime_us > task->max_runtime_us)
-    {
-        task->max_runtime_us = runtime_us;
-    }
+    _tasks_run_at(task, sys_hal_now_us(), update_max_runtime);
     return true;
 }
 
@@ -291,20 +295,7 @@ static bool _tasks_try_run(task_s *task, bool update_max_runtime)
     // Return if not enough time remaining
     if(start_us + task->max_runtime_us >= _tasks_sm.cycle_deadline_us) return false;
 
-    // Run task with the allocated time
-    task->fn(start_us);
-    uint64_t end_us = sys_hal_now_us();
-    task->last_run_us = start_us;
-    TASKS_DIAG_NOTE(task, end_us - start_us);
-
-    // Optionally update max runtime of the task
-    if(!update_max_runtime) return true;
-
-    uint64_t runtime_us = end_us - start_us;
-    if(runtime_us > task->max_runtime_us)
-    {
-        task->max_runtime_us = runtime_us;
-    }
+    _tasks_run_at(task, start_us, update_max_runtime);
     return true;
 }
 

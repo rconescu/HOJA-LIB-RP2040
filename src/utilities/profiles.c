@@ -99,6 +99,8 @@ _Static_assert(sizeof(profiles_global_head_s) + sizeof(settings_live_s) <= RECOR
                "the global settings fill more than their record");
 
 static bool _profiles_ready = false;
+static bool _profiles_save_reply_pending;
+static const webusb_sink_s *_profiles_save_sink;
 static uint8_t _profiles_active = 0;
 static uint8_t _profiles_names[PROFILES_COUNT][PROFILES_NAME_LEN];
 static uint8_t _profiles_dirty_mask = 0; // Profiles to store from the live settings (bit per profile)
@@ -415,6 +417,26 @@ bool profiles_save(void)
     return true;
 }
 
+bool profiles_save_with_reply(void)
+{
+    if (!profiles_save())
+        return false;
+
+    _profiles_save_sink = webusb_get_sink();
+    _profiles_save_reply_pending = true;
+    return true;
+}
+
+static void _profiles_answer_save(bool done)
+{
+    if (!_profiles_save_reply_pending)
+        return;
+
+    _profiles_save_reply_pending = false;
+    if (_profiles_save_sink == webusb_get_sink())
+        webusb_command_confirm_cb(CFG_BLOCK_GAMEPAD, GAMEPAD_CMD_SAVE_ALL, done, NULL, 0);
+}
+
 void profiles_task(uint64_t now_us)
 {
     (void)now_us;
@@ -432,7 +454,10 @@ void profiles_task(uint64_t now_us)
     {
         case PROFILES_STEP_FAILED:
             if (++_profiles_tries >= PROFILES_WRITE_TRIES)
+            {
                 _profiles_answer(false);
+                _profiles_answer_save(false);
+            }
             return;
 
         case PROFILES_STEP_WROTE:
@@ -444,7 +469,10 @@ void profiles_task(uint64_t now_us)
     }
 
     if (!_profiles_pending())
+    {
         _profiles_answer(true);
+        _profiles_answer_save(true);
+    }
 }
 
 void profiles_webusb(const uint8_t *data, uint32_t size)

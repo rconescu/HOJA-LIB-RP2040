@@ -338,9 +338,11 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
         break;
 
         case GAMEPAD_CMD_SAVE_ALL:
-            settings_commit_blocks();
-            cb(CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
-            
+            if (!profiles_save_with_reply())
+            {
+                settings_commit_blocks();
+                cb(CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
+            }
         break;
     }
 }

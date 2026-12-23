@@ -46,6 +46,9 @@ void profiles_init(void);
 // active profile are written from the task)
 bool profiles_save(void);
 
+// A configuration-app save replies only after the pending records are stored.
+bool profiles_save_with_reply(void);
+
 // From the task loop: writes one waiting record a run, and answers the app's request once stored
 void profiles_task(uint64_t now_us);
 

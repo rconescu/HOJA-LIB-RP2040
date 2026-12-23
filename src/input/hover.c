@@ -217,14 +217,7 @@ void _hover_set_ch_to_default(uint8_t ch)
 void hover_calibrate_start(uint8_t ch)
 {
     hoverSlot_s *cfg;
-    mapper_input_s tmp;
-
     hover_config->hover_calibration_set = 0;
-
-    // Perform a reading
-    cb_hoja_read_input(&tmp);
-    
-    const uint16_t half = (3000);
 
     // 0xFF indicates calibrate ALL channels
     if(ch==0xFF)
@@ -388,6 +381,13 @@ void hover_config_command(uint8_t cmd, webreport_cmd_confirm_t cb)
 
         // Calibrate
         case 1:
+        if (calibrate_ch != 0x3F &&
+            (calibrate_ch >= MAPPER_INPUT_COUNT ||
+             input_static.input_info[calibrate_ch].input_type != MAPPER_INPUT_TYPE_HOVER))
+        {
+            cb(CFG_BLOCK_HOVER, cmd, false, NULL, 0);
+            return;
+        }
         hover_calibrate_start( (calibrate_ch==0x3F) ? 0xFF : calibrate_ch );
         break;
     }
@@ -452,7 +452,7 @@ void hover_task(uint64_t timestamp)
                 cfg->max = val;
                 update = true;
             }
-            else if (val < cfg->min)
+            if (val < cfg->min)
             {
                 cfg->min = val;
                 update = true;
@@ -483,7 +483,7 @@ void hover_task(uint64_t timestamp)
             cfg->max = val;
             update = true;
         }
-        else if (val < cfg->min)
+        if (val < cfg->min)
         {
             cfg->min = val;
             update = true;

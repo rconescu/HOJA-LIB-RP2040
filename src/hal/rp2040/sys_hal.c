@@ -107,9 +107,6 @@ void sys_hal_irq_restore(uint32_t state)
     restore_interrupts(state);
 }
 
-uint32_t _time_owner = 0;
-volatile uint64_t _time_global = 0;
-
 #define SYS_HAL_TIME_DEBUG 0
 
 uint64_t sys_hal_now_us(void)
@@ -124,7 +121,6 @@ void sys_hal_time_us(uint64_t *out) {
     t += (uint64_t)UINT32_MAX - 10000000;
     #endif
 
-    _time_global = t; // Assuming this is needed elsewhere
     if (out) *out = t;
 }
 

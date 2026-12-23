@@ -785,91 +785,91 @@ void imu_quaternion_history_access_safe(ns_motion_history_s *out)
 webreport_cmd_confirm_t _calibrate_done_cb = NULL;
 uint8_t _command = 0;
 
-void _imu_calibrate_stop()
+// A failed read must not count as a stationary sample. Bound consecutive failures
+// so the configuration app gets a definite result if a sensor disappears.
+#define IMU_CALIBRATE_READ_FAILURE_LIMIT 32
+
+static int32_t _imu_calibrate_sum[2][3];
+static unsigned _imu_calibrate_read_failures;
+static unsigned _imu_calibrate_cycles_remaining;
+
+static void _imu_calibrate_stop(bool success)
 {
   rgb_clear_pulsing();
 
-  // Tracking starts again from what was just measured
-  _imu_bias.started = false;
+  if (success)
+    _imu_bias.started = false;
 
-  if (_calibrate_done_cb != NULL)
-  {
-    _calibrate_done_cb(CFG_BLOCK_IMU, IMU_CMD_CALIBRATE_START, true, NULL, 0);
-  }
-
+  _imu_calibrate_cycles_remaining = 0;
+  webreport_cmd_confirm_t done = _calibrate_done_cb;
   _calibrate_done_cb = NULL;
   _command = 0;
+  if (done != NULL)
+    done(CFG_BLOCK_IMU, IMU_CMD_CALIBRATE_START, success, NULL, 0);
 }
 
-int _imu_calibrate_cycles_remaining = 0;
-void _imu_calibrate_function(uint64_t timestamp)
+static void _imu_calibrate_function(uint64_t timestamp)
 {
   static interval_s calibration_interval = {0};
-
   if (!interval_run(timestamp, IMU_READ_RATE, &calibration_interval))
     return;
 
-  static int lx = 0;
-  static int ly = 0;
-  static int lz = 0;
-
-  static int rx = 0;
-  static int ry = 0;
-  static int rz = 0;
-
-  uint8_t channels = imu_driver_channel_count();
-
-  if (_imu_calibrate_cycles_remaining > 0)
+  const uint8_t reported_channels = imu_driver_channel_count();
+  const uint8_t channels = reported_channels >= 2 ? 2 : reported_channels;
+  if (channels == 0)
   {
-    _imu_calibrate_cycles_remaining--;
+    _imu_calibrate_stop(false);
+    return;
+  }
 
-    imu_data_s imu_calibration_read = {0};
-
-    if (channels >= 1)
+  imu_data_s sample[2];
+  for (uint8_t channel = 0; channel < channels; channel++)
+  {
+    if (!imu_driver_read(channel, &sample[channel]))
     {
-      imu_driver_read(0, &imu_calibration_read);
-      lx += imu_calibration_read.gx;
-      ly += imu_calibration_read.gy;
-      lz += imu_calibration_read.gz;
-    }
-
-    if (channels >= 2)
-    {
-      imu_driver_read(1, &imu_calibration_read);
-      rx += imu_calibration_read.gx;
-      ry += imu_calibration_read.gy;
-      rz += imu_calibration_read.gz;
+      if (++_imu_calibrate_read_failures >= IMU_CALIBRATE_READ_FAILURE_LIMIT)
+        _imu_calibrate_stop(false);
+      return;
     }
   }
 
-  if (!_imu_calibrate_cycles_remaining)
+  _imu_calibrate_read_failures = 0;
+  for (uint8_t channel = 0; channel < channels; channel++)
   {
-    if (channels >= 1)
-    {
-      CH_A_GYRO_OFFSET(0) = (int8_t)(lx / IMU_CALIBRATE_CYCLES);
-      CH_A_GYRO_OFFSET(1) = (int8_t)(ly / IMU_CALIBRATE_CYCLES);
-      CH_A_GYRO_OFFSET(2) = (int8_t)(lz / IMU_CALIBRATE_CYCLES);
-      lx = 0;
-      ly = 0;
-      lz = 0;
-    }
-
-    if (channels >= 2)
-    {
-      CH_B_GYRO_OFFSET(0) = (int8_t)(rx / IMU_CALIBRATE_CYCLES);
-      CH_B_GYRO_OFFSET(1) = (int8_t)(ry / IMU_CALIBRATE_CYCLES);
-      CH_B_GYRO_OFFSET(2) = (int8_t)(rz / IMU_CALIBRATE_CYCLES);
-      rx = 0;
-      ry = 0;
-      rz = 0;
-    }
-    _imu_calibrate_stop();
+    _imu_calibrate_sum[channel][0] += sample[channel].gx;
+    _imu_calibrate_sum[channel][1] += sample[channel].gy;
+    _imu_calibrate_sum[channel][2] += sample[channel].gz;
   }
+
+  if (--_imu_calibrate_cycles_remaining != 0)
+    return;
+
+  int8_t offsets[2][3];
+  for (uint8_t channel = 0; channel < channels; channel++)
+  {
+    for (uint8_t axis = 0; axis < 3; axis++)
+    {
+      const int32_t average = _imu_calibrate_sum[channel][axis] / IMU_CALIBRATE_CYCLES;
+      if (average < INT8_MIN || average > INT8_MAX)
+      {
+        _imu_calibrate_stop(false);
+        return;
+      }
+      offsets[channel][axis] = (int8_t)average;
+    }
+  }
+
+  memcpy(imu_config->imu_a_gyro_offsets, offsets[0], sizeof(offsets[0]));
+  if (channels == 2)
+    memcpy(imu_config->imu_b_gyro_offsets, offsets[1], sizeof(offsets[1]));
+  _imu_calibrate_stop(true);
 }
 
-void _imu_calibrate_start()
+static void _imu_calibrate_start(void)
 {
   rgb_set_pulsing(COLOR_YELLOW);
+  memset(_imu_calibrate_sum, 0, sizeof(_imu_calibrate_sum));
+  _imu_calibrate_read_failures = 0;
   _imu_calibrate_cycles_remaining = IMU_CALIBRATE_CYCLES;
 }
 
