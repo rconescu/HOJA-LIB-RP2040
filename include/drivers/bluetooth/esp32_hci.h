@@ -50,6 +50,10 @@ void esp32_hci_log(const char *fmt, ...);
 bool esp32_hci_backend_init(core_params_s *params);
 void esp32_hci_backend_task(uint64_t timestamp);
 void esp32_hci_backend_stop(void);
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+void esp32_hci_wired_battery_task(core_params_s *params, uint64_t timestamp);
+void esp32_hci_wired_battery_stop(void);
+#endif
 bool esp32_hci_backend_update_mode(void);
 #if HOJA_BT_USES_FLOSS
 #include "floss/floss_transport.h"

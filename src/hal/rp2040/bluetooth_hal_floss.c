@@ -2552,6 +2552,9 @@ static bool _esp32_update = false; // The ESP32 is being updated (no stack)
 // True when the ESP32 runs the HCI bridge. An old baseband answers the version request too.
 static bool _bt_hal_esp32_bridge(void)
 {
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+    esp32_hci_wired_battery_stop();
+#endif
     uint16_t version = esp32_hci_firmware_version();
     return !version || version >= ESP32_HCI_BRIDGE_VERSION_MIN;
 }
@@ -2888,6 +2891,14 @@ void transport_bt_config_task(uint64_t timestamp)
 {
     if (!_config_only)
     {
+#if BT_HAL_ESP32 && defined(HOJA_SWITCH_WIRED_BATTERY)
+        core_params_s *params = core_current_params();
+        bool wired_switch = params && params->transport_type == GAMEPAD_TRANSPORT_USB &&
+            (params->core_report_format == CORE_REPORTFORMAT_SWPRO ||
+             params->core_report_format == CORE_REPORTFORMAT_GAMECUBE);
+        esp32_hci_wired_battery_task(wired_switch && !autodetect_pending()
+                                    ? params : NULL, timestamp);
+#endif
         mapper_input_s in = {0};
         hover_access_safe(&in);
         bool chord = in.presses[INPUT_CODE_START] && in.presses[INPUT_CODE_SELECT];

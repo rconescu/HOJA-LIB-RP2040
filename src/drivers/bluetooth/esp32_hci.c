@@ -84,6 +84,13 @@ static esp32_battery_display_s _battery_display;
 static volatile uint32_t _battery_display_ms;
 static volatile uint8_t _battery_display_percent_plus_one;
 #endif
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+#define WIRED_BATTERY_POLL_US 20000u
+#define WIRED_BATTERY_TIMEOUT_US 6000000u
+static bool _wired_battery_active;
+static bool _wired_battery_attempted;
+static uint64_t _wired_battery_last_us;
+#endif
 
 // Link engine: one exchange is a write of our frame, then a read of the ESP32's.
 // DMA moves the bytes; the read's completion interrupt starts the next exchange.
@@ -308,7 +315,7 @@ static void _rx_notify();
 
 static void _engine_start()
 {
-    if(_busy || _paused) return;
+    if(_busy || _paused || _stopped) return;
 
     i2c_hw_t *hw = i2c_get_hw(LINK_I2C);
 
@@ -406,7 +413,11 @@ static void _engine_fail(bool nack)
     if(nack) _eng.nacks++;
     else _eng.timeouts++;
 
-    _next_start_us = sys_hal_now_us() + ENGINE_BACKOFF_US;
+    uint32_t backoff = ENGINE_BACKOFF_US;
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+    if(_wired_battery_active) backoff = WIRED_BATTERY_POLL_US;
+#endif
+    _next_start_us = sys_hal_now_us() + backoff;
     _busy = false;
 }
 
@@ -427,6 +438,10 @@ static void _engine_irq()
 
     if(_altflash)
         _next_start_us = _busy_since_us + ENGINE_UPDATE_PERIOD_US;
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+    else if(_wired_battery_active)
+        _next_start_us = _busy_since_us + WIRED_BATTERY_POLL_US;
+#endif
     else
         _engine_start();
 }
@@ -477,33 +492,36 @@ static const i2c_hal_bus_hooks_s _bus_hooks = {
 
 static void _engine_init()
 {
-    i2c_hw_t *hw = i2c_get_hw(LINK_I2C);
+    if(_dma_tx < 0)
+    {
+        i2c_hw_t *hw = i2c_get_hw(LINK_I2C);
 
-    _dma_tx = dma_claim_unused_channel(true);
-    _dma_rx = dma_claim_unused_channel(true);
+        _dma_tx = dma_claim_unused_channel(true);
+        _dma_rx = dma_claim_unused_channel(true);
 
-    dma_channel_config c = dma_channel_get_default_config(_dma_tx);
-    channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
-    channel_config_set_read_increment(&c, true);
-    channel_config_set_write_increment(&c, false);
-    channel_config_set_dreq(&c, i2c_get_dreq(LINK_I2C, true));
-    dma_channel_configure(_dma_tx, &c, &hw->data_cmd, _cmd, 0, false);
+        dma_channel_config c = dma_channel_get_default_config(_dma_tx);
+        channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
+        channel_config_set_read_increment(&c, true);
+        channel_config_set_write_increment(&c, false);
+        channel_config_set_dreq(&c, i2c_get_dreq(LINK_I2C, true));
+        dma_channel_configure(_dma_tx, &c, &hw->data_cmd, _cmd, 0, false);
 
-    c = dma_channel_get_default_config(_dma_rx);
-    channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
-    channel_config_set_read_increment(&c, false);
-    channel_config_set_write_increment(&c, true);
-    channel_config_set_dreq(&c, i2c_get_dreq(LINK_I2C, false));
-    dma_channel_configure(_dma_rx, &c, _rx_frame, &hw->data_cmd, 0, false);
+        c = dma_channel_get_default_config(_dma_rx);
+        channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
+        channel_config_set_read_increment(&c, false);
+        channel_config_set_write_increment(&c, true);
+        channel_config_set_dreq(&c, i2c_get_dreq(LINK_I2C, false));
+        dma_channel_configure(_dma_rx, &c, _rx_frame, &hw->data_cmd, 0, false);
 
-    dma_channel_set_irq1_enabled(_dma_rx, true);
-    irq_add_shared_handler(DMA_IRQ_1, _engine_irq, PICO_SHARED_IRQ_HANDLER_DEFAULT_ORDER_PRIORITY);
-    irq_set_enabled(DMA_IRQ_1, true);
+        dma_channel_set_irq1_enabled(_dma_rx, true);
+        irq_add_shared_handler(DMA_IRQ_1, _engine_irq, PICO_SHARED_IRQ_HANDLER_DEFAULT_ORDER_PRIORITY);
+        irq_set_enabled(DMA_IRQ_1, true);
 
-    hw->intr_mask = 0;
-    uint i2c_irq = BLUETOOTH_DRIVER_I2C_INSTANCE ? I2C1_IRQ : I2C0_IRQ;
-    irq_set_exclusive_handler(i2c_irq, _engine_i2c_irq);
-    irq_set_enabled(i2c_irq, true);
+        hw->intr_mask = 0;
+        uint i2c_irq = BLUETOOTH_DRIVER_I2C_INSTANCE ? I2C1_IRQ : I2C0_IRQ;
+        irq_set_exclusive_handler(i2c_irq, _engine_i2c_irq);
+        irq_set_enabled(i2c_irq, true);
+    }
 
     i2c_hal_set_bus_hooks(BLUETOOTH_DRIVER_I2C_INSTANCE, &_bus_hooks);
     _reconfigure = true;
@@ -703,6 +721,16 @@ static void _console(const char *line)
 }
 #endif
 
+static void _request_battery_monitor(void)
+{
+#if defined(BLUETOOTH_DRIVER_BATMON_ENABLE) && (BLUETOOTH_DRIVER_BATMON_ENABLE == 1)
+    bool enabled = battery_pack_state() != BATTERY_PACK_ABSENT;
+    const uint8_t batmon[] = {HLINK_CTRL_BATMON, enabled,
+                              enabled ? BLUETOOTH_DRIVER_BATMON_ADC_GPIO : 0};
+    _link_send(HLINK_CH_CTRL, batmon, sizeof(batmon));
+#endif
+}
+
 static void _handle_ctrl(const uint8_t *msg, uint16_t len)
 {
     if(!len) return;
@@ -710,6 +738,18 @@ static void _handle_ctrl(const uint8_t *msg, uint16_t len)
     switch(msg[0])
     {
         case HLINK_CTRL_HELLO_RSP:
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+        if(_wired_battery_active)
+        {
+            uint16_t version = esp32_battery_bridge_version(msg, len);
+            if(version)
+            {
+                _esp32_version = version;
+                _esp32_version_read = true;
+                _request_battery_monitor();
+            }
+        }
+#endif
         if(len >= 4)
             esp32_hci_log("bridge fw 0x%02X%02X, link up%s", msg[2], msg[3], _altflash ? " (update mode)" : "");
         break;
@@ -723,6 +763,9 @@ static void _handle_ctrl(const uint8_t *msg, uint16_t len)
         if(len >= 3)
         {
             uint16_t mv = (msg[1] << 8) | msg[2];
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+            if(!_wired_battery_active)
+#endif
             _battery_mv = mv;
 #if defined(HOJA_SWITCH_BATTERY_TELEMETRY)
             uint32_t now_ms = to_ms_since_boot(get_absolute_time());
@@ -732,6 +775,10 @@ static void _handle_ctrl(const uint8_t *msg, uint16_t len)
             {
                 _battery_display_percent_plus_one = _battery_display.percent + 1u;
                 _battery_display_ms = now_ms;
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+                if(_wired_battery_active)
+                    _wired_battery_last_us = sys_hal_now_us();
+#endif
             }
 #endif
         }
@@ -820,15 +867,7 @@ static void _request_radio()
     _link_send(HLINK_CH_CTRL, msg, sizeof(msg));
     _radio_requested = true;
 
-    #if defined(BLUETOOTH_DRIVER_BATMON_ENABLE) && (BLUETOOTH_DRIVER_BATMON_ENABLE == 1)
-    uint8_t batmon[3] = {HLINK_CTRL_BATMON, 0, 0};
-    if(battery_pack_state() != BATTERY_PACK_ABSENT)
-    {
-        batmon[1] = 1;
-        batmon[2] = BLUETOOTH_DRIVER_BATMON_ADC_GPIO;
-    }
-    _link_send(HLINK_CH_CTRL, batmon, sizeof(batmon));
-    #endif
+    _request_battery_monitor();
 }
 
 static void _hci_deliver(uint8_t channel, uint8_t *data, uint16_t len);
@@ -1207,12 +1246,16 @@ bool esp32_hci_backend_update_mode(void)
 
 bool esp32_hci_backend_init(core_params_s *params)
 {
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+    esp32_hci_wired_battery_stop();
+#endif
     _params = params;
     if(!_params) return false;
 
     HOJA_USB_MUX_INIT();
 
-    _lock = spin_lock_init(spin_lock_claim_unused(true));
+    if(!_lock)
+        _lock = spin_lock_init(spin_lock_claim_unused(true));
     hlink_init(&_link, _txq, sizeof(_txq), sys_hal_random(), _link_rx, NULL);
 
     _altflash = (params->core_boot_flags & COREBOOT_FLAG_ALTFLASH) != 0;
@@ -1242,6 +1285,66 @@ bool esp32_hci_backend_init(core_params_s *params)
 
     return true;
 }
+
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+void esp32_hci_wired_battery_stop(void)
+{
+    if(!_wired_battery_active) return;
+
+    uint32_t irq = save_and_disable_interrupts();
+    _stopped = true;
+    _wired_battery_active = false;
+    if(_busy)
+        _engine_fail(false);
+    i2c_set_baudrate(LINK_I2C, i2c_hal_get_baudrate(BLUETOOTH_DRIVER_I2C_INSTANCE));
+    i2c_hal_set_bus_hooks(BLUETOOTH_DRIVER_I2C_INSTANCE, NULL);
+    restore_interrupts(irq);
+    _esp32_enable(false);
+    _rxq_head = 0;
+    _rxq_tail = 0;
+}
+
+void esp32_hci_wired_battery_task(core_params_s *params, uint64_t timestamp)
+{
+    if(!params)
+    {
+        esp32_hci_wired_battery_stop();
+        return;
+    }
+
+    if(!_wired_battery_attempted)
+    {
+        battery_status_s power = {0};
+        battery_get_status(&power);
+        if(!power.plugged) return;
+
+        _wired_battery_attempted = true;
+        if(_dma_tx >= 0 || battery_pack_state() == BATTERY_PACK_ABSENT ||
+           (_esp32_version_read && _esp32_version < ESP32_HCI_BRIDGE_VERSION_MIN))
+            return;
+
+        // The bridge accepts BATMON before its Bluetooth controller is started.
+        // Use the existing DMA link at a lower rate and leave the USB mux alone.
+        _params = params;
+        _lock = spin_lock_init(spin_lock_claim_unused(true));
+        hlink_init(&_link, _txq, sizeof(_txq), sys_hal_random(), _link_rx, NULL);
+        _wired_battery_active = true;
+        _stopped = false;
+        _wired_battery_last_us = timestamp;
+        _esp32_enable(true);
+        _engine_init();
+        const uint8_t hello[] = {HLINK_CTRL_HELLO, HLINK_PROTOCOL_VERSION};
+        _link_send(HLINK_CH_CTRL, hello, sizeof(hello));
+    }
+
+    if(!_wired_battery_active) return;
+    if(timestamp >= _wired_battery_last_us &&
+       timestamp - _wired_battery_last_us >= WIRED_BATTERY_TIMEOUT_US)
+        esp32_hci_wired_battery_stop();
+    else
+        esp32_hci_backend_task(timestamp);
+}
+#endif
 
 void esp32_hci_backend_task(uint64_t timestamp)
 {
@@ -1335,6 +1438,10 @@ static uint16_t _esp32_read_version()
 
 uint16_t esp32_hci_firmware_version(void)
 {
+#if defined(HOJA_SWITCH_WIRED_BATTERY)
+    if(_wired_battery_active)
+        return _esp32_version;
+#endif
     if(!_esp32_version_read)
     {
         _esp32_version = _esp32_read_version();

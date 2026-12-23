@@ -3,6 +3,17 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "drivers/bluetooth/hlink.h"
+
+static inline uint16_t esp32_battery_bridge_version(const uint8_t *message, uint16_t len)
+{
+    if (len != 4 || message[0] != HLINK_CTRL_HELLO_RSP ||
+        message[1] != HLINK_PROTOCOL_VERSION)
+        return 0;
+
+    uint16_t version = ((uint16_t)message[2] << 8) | message[3];
+    return version >= 0xB000 && version != 0xFFFF ? version : 0;
+}
 
 static inline uint8_t esp32_battery_percent(uint16_t mv)
 {
