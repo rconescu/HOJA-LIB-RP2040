@@ -49,6 +49,13 @@
 #include "utilities/autodetect.h"
 #include "utilities/boot_timeline.h"
 
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+#include "devices/battery.h"
+#include "devices/fuelgauge.h"
+#include "utilities/pcm.h"
+#include "utilities/switch_reconnect_grace.h"
+#endif
+
 #include "nwii_lib_hid.h"
 
 #if defined(HOJA_TRANSPORT_DONGLE_DRIVER)
@@ -396,6 +403,12 @@ static bool _send_pending = false;
 static floss_timer_t _reconnect_timer;
 static uint8_t _reconnect_tries = 0;
 
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+static floss_timer_t _switch_resume_timer;
+static uint32_t _switch_resume_started_us;
+static bool _switch_resume_active;
+#endif
+
 // The config app with no game connected (see _bt_hal_config_app_poll)
 static bool _cfg_hold = false;      // The calls to hosts stop for the app
 static bool _cfg_app_alone = false; // The app is (or was, until it left) connected with no game link
@@ -566,6 +579,87 @@ static void _bt_hal_shutdown(void)
 #endif
     _shutdown_pending = true;
 }
+
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+static bool _bt_hal_switch_resume_power_ok(void)
+{
+    battery_status_s power = {0};
+    battery_get_status(&power);
+    // The display flag tracks the timestamp of a valid sample. Use the raw
+    // voltage for the reserve check so display smoothing cannot delay exit.
+    fuelgauge_status_s gauge = fuelgauge_driver_get_status();
+    return switch_reconnect_power_ok(power.connected, gauge.display_available, esp32_hci_battery_mv());
+}
+
+static void _bt_hal_switch_resume_stop(void)
+{
+    if (!_switch_resume_active)
+        return;
+    _switch_resume_active = false;
+    floss_timer_stop(&_switch_resume_timer);
+    floss_timer_stop(&_reconnect_timer);
+}
+
+static bool _bt_hal_switch_resume_continue(void)
+{
+    bool other_session = _pairing_mode || _cfg_hold || ble_config_active() ||
+                         core_current_reportformat() != CORE_REPORTFORMAT_SWPRO || autodetect_pending();
+    bool can_reconnect = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO) && _bt_hal_switch_resume_power_ok();
+    switch_reconnect_action_t action = switch_reconnect_action(time_us_32(), _switch_resume_started_us,
+                                                               other_session, can_reconnect);
+    if (action == SWITCH_RECONNECT_WAIT && !_shutdown_pending)
+        return true;
+
+    _bt_hal_switch_resume_stop();
+    if (action == SWITCH_RECONNECT_SHUTDOWN)
+    {
+        _bt_hal_shutdown();
+        if (floss_hid_state() == FLOSS_HID_STATE_CONNECTING)
+            floss_hid_disconnect();
+    }
+    return false;
+}
+
+static void _bt_hal_switch_resume_tick(floss_timer_t *timer, void *arg)
+{
+    (void)arg;
+    if (_switch_resume_active && _bt_hal_switch_resume_continue())
+        floss_timer_start(timer, SWITCH_RECONNECT_POLL_US);
+}
+
+static bool _bt_hal_switch_resume_begin(void)
+{
+    if (core_current_reportformat() != CORE_REPORTFORMAT_SWPRO || _pairing_mode || _cfg_hold ||
+        ble_config_active() || _shutdown_pending || autodetect_pending() ||
+        !transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO) || !_bt_hal_switch_resume_power_ok())
+        return false;
+
+    // The previous input/report stream is over. Discard queued output and
+    // silence LRA without deinitializing the driver or changing its settings.
+    bt_hal_inbound_report_s stale;
+    for (unsigned i = 0; i < BT_HAL_INBOUND_FIFO_LEN; ++i)
+    {
+        if (!hoja_fifo_bt_inbound_pop(&_bt_inbound_fifo, &stale))
+            break;
+    }
+    const haptic_processed_s silence = {0};
+    pcm_direct_set(&silence);
+    transport_evt_cb((tp_evt_s){
+        .evt = TP_EVT_CONNECTIONCHANGE,
+        .evt_connectionchange = {.connection = TP_CONNECTION_DISCONNECTED},
+    });
+
+    _discoverable = false;
+    _bt_hal_apply_scan();
+    _reconnect_tries = 0;
+    _switch_resume_started_us = time_us_32();
+    _switch_resume_active = true;
+    // HID may still be closing its interrupt/control channels in this callback.
+    floss_timer_start(&_reconnect_timer, SWITCH_RECONNECT_POLL_US);
+    floss_timer_start(&_switch_resume_timer, SWITCH_RECONNECT_POLL_US);
+    return true;
+}
+#endif
 
 /***********************************************/
 /********* Reports *****************************/
@@ -1201,6 +1295,20 @@ static void _bt_hal_reconnect_handler(floss_timer_t *t, void *arg)
 {
     (void)t;
     (void)arg;
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    if (_shutdown_pending)
+        return;
+    if (_switch_resume_active)
+    {
+        if (!_bt_hal_switch_resume_continue())
+            return;
+        if (floss_hid_state() != FLOSS_HID_STATE_IDLE)
+        {
+            floss_timer_start(t, SWITCH_RECONNECT_POLL_US);
+            return;
+        }
+    }
+#endif
     if (_connected || _pairing_mode || _cfg_hold || floss_hid_state() != FLOSS_HID_STATE_IDLE)
         return;
     _bt_hal_reconnect_saved_host();
@@ -1254,6 +1362,9 @@ static void _bt_hal_call_link_up(const floss_gap_evt_t *evt)
 
 static void _bt_hal_on_connected(const floss_addr_t *host)
 {
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    _bt_hal_switch_resume_stop();
+#endif
     BOOT_TIMELINE(TL_HOST, core_current_reportformat());
     if (autodetect_bt_calling())
         _bt_hal_call_done(true);
@@ -1338,6 +1449,10 @@ static void _bt_hal_session_closed(void)
         return;
     }
 
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    if (_bt_hal_switch_resume_begin())
+        return;
+#endif
     _bt_hal_apply_scan();
     _bt_hal_shutdown();
 }
@@ -1360,6 +1475,16 @@ static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
         return;
     }
 
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    if (_shutdown_pending)
+        return;
+    if (_switch_resume_active)
+    {
+        if (_bt_hal_switch_resume_continue())
+            _bt_hal_reconnect_retry();
+        return;
+    }
+#endif
     _bt_hal_set_discoverable(true);
 
     // Reconnecting after a lost link, the Wii took a new link but never answered: it has gone to
@@ -1900,6 +2025,9 @@ static void _bt_hal_config_hold(bool hold)
     _bt_hal_apply_scan();
     if (hold)
     {
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+        _bt_hal_switch_resume_stop();
+#endif
         floss_timer_stop(&_reconnect_timer);
         floss_timer_stop(&_wii_reconnect_timer);
         floss_timer_stop(&_wii_page_stall_timer);
@@ -2452,6 +2580,9 @@ static void _bt_hal_timers_init(void)
     floss_timer_init(&_report_timer, _bt_hal_report_tick, NULL);
     floss_timer_init(&_clock_timer, _bt_hal_clock_tick, NULL);
     floss_timer_init(&_reconnect_timer, _bt_hal_reconnect_handler, NULL);
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    floss_timer_init(&_switch_resume_timer, _bt_hal_switch_resume_tick, NULL);
+#endif
     floss_timer_init(&_wii_reconnect_timer, _bt_hal_wii_reconnect_handler, NULL);
     floss_timer_init(&_wii_page_stall_timer, _bt_hal_wii_page_stall_handler, NULL);
     floss_timer_init(&_wii_teardown_timer, _bt_hal_wii_teardown_handler, NULL);
@@ -2472,6 +2603,9 @@ static bool _bt_hal_stack_start(const uint8_t *mac)
 {
     BOOT_TIMELINE(TL_STACK, 0);
     _connected = false;
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    _switch_resume_active = false;
+#endif
     _cfg_hold = false;
     _cfg_app_alone = false;
     _send_pending = false;
@@ -2533,6 +2667,14 @@ static bool _bt_hal_stack_start(const uint8_t *mac)
 // Restarts run from the task, never from inside the stack
 static void _bt_hal_restart_as(const uint8_t *mac)
 {
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+    if (_switch_resume_active)
+    {
+        _bt_hal_switch_resume_stop();
+        _bt_hal_shutdown();
+        return;
+    }
+#endif
     memcpy(_restart_mac, mac, 6);
     _restart_pending = true;
     _connected = false;
