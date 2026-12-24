@@ -37,6 +37,11 @@ __attribute__((weak)) bool transport_bt_request_native_standby(void)
 {
     return false;
 }
+
+__attribute__((weak)) bool transport_bt_take_native_wake_request(void)
+{
+    return false;
+}
 #endif
 
 __attribute__((weak)) bool transport_bt_forget_supported(void)

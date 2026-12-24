@@ -37,6 +37,9 @@ bool transport_bt_host_paired(core_reportformat_t format);
 
 // Defer an opt-in native-wake standby request until the Bluetooth callback returns.
 bool transport_bt_request_native_standby(void);
+// A HOME edge during the saved-host reconnect window requests immediate native
+// wake after the Bluetooth stack has stopped. Consumed once by the board hook.
+bool transport_bt_take_native_wake_request(void);
 
 // Forget the host saved for this mode (Switch, Wii or SInput): its address, its keys, saved at once.
 // False when this Bluetooth backend can't.

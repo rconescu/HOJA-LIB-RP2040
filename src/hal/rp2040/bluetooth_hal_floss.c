@@ -411,9 +411,17 @@ static uint8_t _reconnect_tries = 0;
 static floss_timer_t _switch_resume_timer;
 static uint32_t _switch_resume_started_us;
 static bool _switch_resume_active;
+static void _bt_hal_switch_resume_stop(void);
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+static bool _switch_resume_home_down;
+#endif
 #endif
 #if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
 static bool _native_standby_pending;
+static bool _native_wake_requested;
+static floss_timer_t _switch_suspend_timer;
+static bool _switch_suspend_pending;
+static bool _switch_suspend_requested_native;
 #endif
 
 // The config app with no game connected (see _bt_hal_config_app_poll)
@@ -615,6 +623,30 @@ bool transport_bt_request_native_standby(void)
     _native_standby_pending = true;
     return true;
 }
+
+bool transport_bt_take_native_wake_request(void)
+{
+    bool requested = _native_wake_requested;
+    _native_wake_requested = false;
+    return requested;
+}
+
+// Kept as a separate callback so the compiled target path can be exercised
+// with a synthetic input snapshot and without running the whole radio stack.
+static __attribute__((noinline)) void _bt_hal_switch_resume_home_poll(void)
+{
+    if (!_switch_resume_active)
+        return;
+    mapper_input_s hovers = {0};
+    hover_access_safe(&hovers);
+    bool home = hovers.presses[INPUT_CODE_HOME];
+    if (home && !_switch_resume_home_down && transport_bt_request_native_standby())
+    {
+        _native_wake_requested = true;
+        _bt_hal_switch_resume_stop();
+    }
+    _switch_resume_home_down = home;
+}
 #endif
 
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
@@ -695,6 +727,11 @@ static bool _bt_hal_switch_resume_begin(void)
     _reconnect_tries = 0;
     _switch_resume_started_us = time_us_32();
     _switch_resume_active = true;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    mapper_input_s hovers = {0};
+    hover_access_safe(&hovers);
+    _switch_resume_home_down = hovers.presses[INPUT_CODE_HOME];
+#endif
     // HID may still be closing its interrupt/control channels in this callback.
     floss_timer_start(&_reconnect_timer, SWITCH_RECONNECT_POLL_US);
     floss_timer_start(&_switch_resume_timer, SWITCH_RECONNECT_POLL_US);
@@ -1463,6 +1500,11 @@ static void _bt_hal_session_closed(void)
         return;
 
     _connected = false;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    _switch_suspend_pending = false;
+    _switch_suspend_requested_native = false;
+    floss_timer_stop(&_switch_suspend_timer);
+#endif
     _send_pending = false;
     floss_timer_stop(&_report_timer);
     _bt_hal_clock_stop();
@@ -1502,6 +1544,24 @@ static void _bt_hal_session_closed(void)
     _bt_hal_apply_scan();
     _bt_hal_shutdown();
 }
+
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+static __attribute__((noinline)) void _bt_hal_switch_acl_down(bool gameplay_acl)
+{
+    // HID normally handles this first. The GAP fallback covers a missed HID
+    // callback and the _connected guard avoids a second transition.
+    if (gameplay_acl && _connected &&
+        core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+        _bt_hal_session_closed();
+}
+
+static __attribute__((noinline)) void _bt_hal_switch_hid_liveness_poll(void)
+{
+    if (_connected && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
+        floss_hid_state() != FLOSS_HID_STATE_CONNECTED)
+        _bt_hal_session_closed();
+}
+#endif
 
 static void _bt_hal_on_disconnected(uint8_t reason)
 {
@@ -1551,11 +1611,46 @@ static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
         _bt_hal_reconnect_retry();
 }
 
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+static void _bt_hal_switch_suspend_tick(floss_timer_t *timer, void *arg)
+{
+    (void)timer;
+    (void)arg;
+    if (!_switch_suspend_pending)
+        return;
+    _switch_suspend_pending = false;
+    if (_connected && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
+        transport_bt_request_native_standby())
+        _switch_suspend_requested_native = true;
+}
+
+static void _bt_hal_on_control(uint8_t op)
+{
+    if (op == FLOSS_HID_CTRL_EXIT_SUSPEND)
+    {
+        _switch_suspend_pending = false;
+        floss_timer_stop(&_switch_suspend_timer);
+        if (_switch_suspend_requested_native && _native_standby_pending)
+            _native_standby_pending = false;
+        _switch_suspend_requested_native = false;
+    }
+    else if (op == FLOSS_HID_CTRL_SUSPEND && _connected &&
+             core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+        _switch_suspend_pending = true;
+        floss_timer_start(&_switch_suspend_timer, 500000u);
+    }
+}
+#endif
+
 static const floss_hid_callbacks_t _bt_hal_hid_callbacks = {
     .on_connected = _bt_hal_on_connected,
     .on_disconnected = _bt_hal_on_disconnected,
     .on_output_report = _bt_hal_on_output_report,
     .on_connect_failed = _bt_hal_on_connect_failed,
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    .on_control = _bt_hal_on_control,
+#endif
 };
 
 // Wii SYNC pairing is legacy PIN pairing; the PIN is the Wii's address reversed
@@ -2484,6 +2579,8 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
         break;
 
     case FLOSS_GAP_EVT_DISCONNECTED:
+    {
+        bool gameplay_acl = evt->handle == _wii_acl_handle;
         if (evt->handle == _wii_acl_handle)
             _wii_acl_handle = BT_HAL_NO_HANDLE;
         if (evt->handle == _wii_teardown_handle)
@@ -2499,7 +2596,14 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
             _wii_link_lost_deadline_ms = 0;
             _bt_hal_shutdown();
         }
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+        // HID normally delivers its own disconnect first. If it missed the
+        // session callback, the physical ACL teardown is still decisive:
+        // start the same bounded reconnect/standby path exactly once.
+        _bt_hal_switch_acl_down(gameplay_acl);
+#endif
         break;
+    }
 
     case FLOSS_GAP_EVT_PAIRING_COMPLETE:
         // A Switch paired over Bluetooth: keep its key for USB pairing and the reconnect
@@ -2630,6 +2734,9 @@ static void _bt_hal_timers_init(void)
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
     floss_timer_init(&_switch_resume_timer, _bt_hal_switch_resume_tick, NULL);
 #endif
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    floss_timer_init(&_switch_suspend_timer, _bt_hal_switch_suspend_tick, NULL);
+#endif
     floss_timer_init(&_wii_reconnect_timer, _bt_hal_wii_reconnect_handler, NULL);
     floss_timer_init(&_wii_page_stall_timer, _bt_hal_wii_page_stall_handler, NULL);
     floss_timer_init(&_wii_teardown_timer, _bt_hal_wii_teardown_handler, NULL);
@@ -2650,8 +2757,17 @@ static bool _bt_hal_stack_start(const uint8_t *mac)
 {
     BOOT_TIMELINE(TL_STACK, 0);
     _connected = false;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    floss_timer_stop(&_switch_suspend_timer);
+    _switch_suspend_pending = false;
+    _switch_suspend_requested_native = false;
+#endif
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
     _switch_resume_active = false;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    _switch_resume_home_down = false;
+    _native_wake_requested = false;
+#endif
 #endif
     _cfg_hold = false;
     _cfg_app_alone = false;
@@ -2862,6 +2978,20 @@ static void _bt_hal_task(uint64_t timestamp)
 #endif
 
     floss_poll();
+
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    // A torn-down HID session can occasionally miss its application callback
+    // while GAP has already advanced. Do not leave the pad running indefinitely
+    // with an application-side connected flag and no report channel.
+    _bt_hal_switch_hid_liveness_poll();
+#endif
+
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    // While the saved Switch host is asleep, a quick HOME press must not wait
+    // for the full reconnect grace. Use the debounced input snapshot: raw row C
+    // is being scanned for gameplay here and cannot be sampled independently.
+    _bt_hal_switch_resume_home_poll();
+#endif
 
 #if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
     ns2_bt_probe_ble_task();
