@@ -1,13 +1,14 @@
-#ifndef ESP32_BATTERY_H
-#define ESP32_BATTERY_H
+#ifndef DRIVERS_BLUETOOTH_ESP32_BATTERY_H
+#define DRIVERS_BLUETOOTH_ESP32_BATTERY_H
 
 #include <stdbool.h>
 #include <stdint.h>
 #include "drivers/bluetooth/hlink.h"
 
+// Return a compatible HCI bridge version from its HELLO response, or zero.
 static inline uint16_t esp32_battery_bridge_version(const uint8_t *message, uint16_t len)
 {
-    if (len != 4 || message[0] != HLINK_CTRL_HELLO_RSP ||
+    if (!message || len != 4 || message[0] != HLINK_CTRL_HELLO_RSP ||
         message[1] != HLINK_PROTOCOL_VERSION)
         return 0;
 
@@ -15,6 +16,7 @@ static inline uint16_t esp32_battery_bridge_version(const uint8_t *message, uint
     return version >= 0xB000 && version != 0xFFFF ? version : 0;
 }
 
+// Convert a measured single-cell voltage to an approximate display percentage.
 static inline uint8_t esp32_battery_percent(uint16_t mv)
 {
     static const uint16_t curve[][2] = {
@@ -46,8 +48,11 @@ typedef struct
     uint8_t percent;
 } esp32_battery_display_s;
 
+// Add a voltage sample; false leaves the previous display value unchanged.
 static inline bool esp32_battery_display_add(esp32_battery_display_s *display, uint16_t mv)
 {
+    if (!display)
+        return false;
     // Reject missing or implausible single-cell readings. This affects display only.
     if (mv < 3000 || mv > 4400)
         return false;
