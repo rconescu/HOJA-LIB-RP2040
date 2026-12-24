@@ -118,6 +118,12 @@ __attribute__((weak)) void cb_hoja_shutdown()
 
 }
 
+#if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
+__attribute__((weak)) void cb_hoja_poweron_wake(void)
+{
+}
+#endif
+
 #if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
 __attribute__((weak)) bool cb_hoja_standby()
 {
@@ -638,6 +644,9 @@ bool _system_devices_init(void)
 
   battery_init();
   fuelgauge_init();
+#if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
+  cb_hoja_poweron_wake();
+#endif
   sysmon_init();
   haptics_init();
 

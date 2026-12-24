@@ -419,9 +419,14 @@ static bool _switch_resume_home_down;
 #if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
 static bool _native_standby_pending;
 static bool _native_wake_requested;
+#endif
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
 static floss_timer_t _switch_suspend_timer;
 static bool _switch_suspend_pending;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
 static bool _switch_suspend_requested_native;
+#endif
 #endif
 
 // The config app with no game connected (see _bt_hal_config_app_poll)
@@ -1500,9 +1505,12 @@ static void _bt_hal_session_closed(void)
         return;
 
     _connected = false;
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     _switch_suspend_pending = false;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
     _switch_suspend_requested_native = false;
+#endif
     floss_timer_stop(&_switch_suspend_timer);
 #endif
     _send_pending = false;
@@ -1545,7 +1553,8 @@ static void _bt_hal_session_closed(void)
     _bt_hal_shutdown();
 }
 
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
 static __attribute__((noinline)) void _bt_hal_switch_acl_down(bool gameplay_acl)
 {
     // HID normally handles this first. The GAP fallback covers a missed HID
@@ -1611,7 +1620,8 @@ static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
         _bt_hal_reconnect_retry();
 }
 
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
 static void _bt_hal_switch_suspend_tick(floss_timer_t *timer, void *arg)
 {
     (void)timer;
@@ -1619,9 +1629,17 @@ static void _bt_hal_switch_suspend_tick(floss_timer_t *timer, void *arg)
     if (!_switch_suspend_pending)
         return;
     _switch_suspend_pending = false;
-    if (_connected && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
-        transport_bt_request_native_standby())
-        _switch_suspend_requested_native = true;
+    if (_connected && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+#if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
+        // The owner wants ordinary ship-mode shutdown during console sleep.
+        // A subsequent battery Switch startup performs the native wake attempt.
+        _bt_hal_shutdown();
+#else
+        if (transport_bt_request_native_standby())
+            _switch_suspend_requested_native = true;
+#endif
+    }
 }
 
 static void _bt_hal_on_control(uint8_t op)
@@ -1630,9 +1648,11 @@ static void _bt_hal_on_control(uint8_t op)
     {
         _switch_suspend_pending = false;
         floss_timer_stop(&_switch_suspend_timer);
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
         if (_switch_suspend_requested_native && _native_standby_pending)
             _native_standby_pending = false;
         _switch_suspend_requested_native = false;
+#endif
     }
     else if (op == FLOSS_HID_CTRL_SUSPEND && _connected &&
              core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
@@ -1648,7 +1668,8 @@ static const floss_hid_callbacks_t _bt_hal_hid_callbacks = {
     .on_disconnected = _bt_hal_on_disconnected,
     .on_output_report = _bt_hal_on_output_report,
     .on_connect_failed = _bt_hal_on_connect_failed,
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     .on_control = _bt_hal_on_control,
 #endif
 };
@@ -2596,7 +2617,8 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
             _wii_link_lost_deadline_ms = 0;
             _bt_hal_shutdown();
         }
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
         // HID normally delivers its own disconnect first. If it missed the
         // session callback, the physical ACL teardown is still decisive:
         // start the same bounded reconnect/standby path exactly once.
@@ -2734,7 +2756,8 @@ static void _bt_hal_timers_init(void)
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
     floss_timer_init(&_switch_resume_timer, _bt_hal_switch_resume_tick, NULL);
 #endif
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     floss_timer_init(&_switch_suspend_timer, _bt_hal_switch_suspend_tick, NULL);
 #endif
     floss_timer_init(&_wii_reconnect_timer, _bt_hal_wii_reconnect_handler, NULL);
@@ -2757,10 +2780,13 @@ static bool _bt_hal_stack_start(const uint8_t *mac)
 {
     BOOT_TIMELINE(TL_STACK, 0);
     _connected = false;
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     floss_timer_stop(&_switch_suspend_timer);
     _switch_suspend_pending = false;
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
     _switch_suspend_requested_native = false;
+#endif
 #endif
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
     _switch_resume_active = false;
@@ -2979,7 +3005,8 @@ static void _bt_hal_task(uint64_t timestamp)
 
     floss_poll();
 
-#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     // A torn-down HID session can occasionally miss its application callback
     // while GAP has already advanced. Do not leave the pad running indefinitely
     // with an application-side connected flag and no report channel.

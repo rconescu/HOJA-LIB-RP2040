@@ -308,6 +308,11 @@ void cb_hoja_read_input(mapper_input_s *input);
 // them, from the task loop. The default is a board with none.
 bool cb_hoja_read_touchpads(touchpad_data_s *left, touchpad_data_s *right);
 void cb_hoja_init();
+#if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
+// Called after boot mode, PMIC and fuel gauge initialization, before either
+// transport starts. Boards without a power-on wake feature need no hook.
+void cb_hoja_poweron_wake(void);
+#endif
 
 void hoja_restart();
 
