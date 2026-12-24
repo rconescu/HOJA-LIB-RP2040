@@ -7,7 +7,7 @@
 // the pad drops into update mode, where the bench reads it back.
 //
 // HOJA_NS2_BLE_PROBE: Switch pairing advertises over LE instead. The NSO GameCube controller on USB
-// pairs like a retail controller and keeps the key (in the stage header sector's last bytes); with
+// pairs like a retail controller and keeps the key in an isolated power-safe record; with
 // that pairing stored, the LE advert reconnects to that console as the paired controller and serves
 // NS2-LIB-HID's attribute table, to see whether a console that already holds the key accepts a
 // radio without the 2M PHY.
@@ -44,8 +44,9 @@ void ns2_bt_probe_identity(core_hid_device_t *device);
 #include "floss/floss_le.h"
 
 // The console and key from a USB pairing (key MSB first, as ns2_pairing_s has it)
-void ns2_bt_probe_pairing_save(const uint8_t host_mac[6], const uint8_t ltk[16]);
-bool ns2_bt_probe_pairing_load(uint8_t host_mac[6], uint8_t ltk[16]);
+bool ns2_bt_probe_pairing_save(const uint8_t device_mac[6], const uint8_t host_mac[6],
+                               const uint8_t ltk[16]);
+bool ns2_bt_probe_pairing_load(const uint8_t device_mac[6], uint8_t host_mac[6], uint8_t ltk[16]);
 
 // With a stored pairing: become that paired controller on LE (NS2-LIB-HID's attribute table from
 // handle 1, the key for the console's encryption) and fill adv with the reconnect advert. Returns

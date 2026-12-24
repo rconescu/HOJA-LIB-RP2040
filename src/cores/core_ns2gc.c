@@ -85,6 +85,7 @@ static void _ns2gc_decide(ns2gc_host_t host)
 // task: the hook runs inside the command's reply
 static ns2_pairing_s _ns2gc_pairing;
 static volatile bool _ns2gc_pairing_pending = false;
+static uint8_t _ns2gc_device_mac[6];
 
 void ns2_api_hook_set_pairing(const ns2_pairing_s *pairing)
 {
@@ -99,7 +100,12 @@ void core_ns2gc_usb_task(uint64_t now_us)
     if (_ns2gc_pairing_pending)
     {
         _ns2gc_pairing_pending = false;
-        ns2_bt_probe_pairing_save(_ns2gc_pairing.host_mac, _ns2gc_pairing.ltk);
+        if (!ns2_bt_probe_pairing_save(_ns2gc_device_mac,
+                                       _ns2gc_pairing.host_mac, _ns2gc_pairing.ltk))
+        {
+            const uint8_t note[] = {0xE1}; // Console paired, but the bond did not persist
+            ns2_bt_probe_record(NS2P_NOTE, note, sizeof(note));
+        }
     }
 #endif
     if (!_ns2gc_leaving)
@@ -485,12 +491,15 @@ bool core_ns2gc_init(core_params_s *params)
 
     ns2_device_config_s cfg = {0};
     core_ns2gc_identity(&cfg, params->transport_dev_mac);
+#if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
+    memcpy(_ns2gc_device_mac, cfg.device_mac, sizeof(_ns2gc_device_mac));
+#endif
     cfg.transport = NS2_TRANSPORT_USB;
 #if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
     cfg.usb_pairing = NS2_USB_PAIRING_NORMAL;
     uint8_t host_mac[6];
     uint8_t ltk[16];
-    bool paired = ns2_bt_probe_pairing_load(host_mac, ltk);
+    bool paired = ns2_bt_probe_pairing_load(params->transport_dev_mac, host_mac, ltk);
     if (paired)
         memcpy(cfg.host_mac, host_mac, 6);
 #else

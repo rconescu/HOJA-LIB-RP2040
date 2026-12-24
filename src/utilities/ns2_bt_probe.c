@@ -8,6 +8,8 @@
 #include "hal/flash_hal.h"
 #include "hal/sys_hal.h"
 #include "hal/rp2040/boot_layout.h"
+#include "hal/rp2040/boot_update.h"
+#include "utilities/ns2_pairing_store.h"
 
 #define NS2P_MAGIC     0x50324E53u // "SN2P"
 #define NS2P_DATA      34
@@ -31,19 +33,7 @@ typedef struct
     ns2p_entry_s entries[NS2P_MAX];
 } ns2p_log_s;
 
-// A USB pairing kept for the LE test, in the sector's last bytes (a flush keeps it)
-#define NS2P_PAIRING_MAGIC 0x4B50324Eu // "N2PK"
-#define NS2P_PAIRING_AT    (4096 - 32)
-
-typedef struct
-{
-    uint32_t magic;
-    uint8_t host_mac[6];
-    uint8_t ltk[16];
-} ns2p_pairing_s;
-
-_Static_assert(sizeof(ns2p_log_s) <= NS2P_PAIRING_AT, "the probe log fits before the pairing");
-_Static_assert(NS2P_PAIRING_AT + sizeof(ns2p_pairing_s) <= 4096, "the pairing fits the sector");
+_Static_assert(sizeof(ns2p_log_s) <= 4096, "the probe log fits the sector");
 
 static ns2p_log_s _log = {.magic = NS2P_MAGIC};
 static uint32_t _first_ms = 0;
@@ -111,14 +101,17 @@ void ns2_bt_probe_task(uint64_t now_us)
 void ns2_bt_probe_flush(void)
 {
     static bool done = false;
-    if (done)
+    if (done || boot_update_active())
         return;
     done = true;
 
     memset(_sector, 0xFF, sizeof(_sector));
     memcpy(_sector, &_log, sizeof(_log));
-    memcpy(&_sector[NS2P_PAIRING_AT], &_ns2p_flash()[NS2P_PAIRING_AT], sizeof(ns2p_pairing_s));
-    flash_hal_write_sector(BOOT_LAYOUT_STAGE_HEADER_OFFSET, _sector, sizeof(_sector), 100);
+    // A pending update owns this sector, even if its header was only partly written.
+    uint32_t first_word;
+    memcpy(&first_word, _ns2p_flash(), sizeof(first_word));
+    if (first_word != BOOT_STAGE_MAGIC)
+        flash_hal_write_sector(BOOT_LAYOUT_STAGE_HEADER_OFFSET, _sector, sizeof(_sector), 100);
     sys_hal_bootloader();
 }
 
@@ -128,26 +121,15 @@ void ns2_bt_probe_flush(void)
 #include "cores/core_ns2gc.h"
 #include "ns2_lib.h"
 
-void ns2_bt_probe_pairing_save(const uint8_t host_mac[6], const uint8_t ltk[16])
+bool ns2_bt_probe_pairing_save(const uint8_t device_mac[6], const uint8_t host_mac[6],
+                               const uint8_t ltk[16])
 {
-    ns2p_pairing_s p = {.magic = NS2P_PAIRING_MAGIC};
-    memcpy(p.host_mac, host_mac, 6);
-    memcpy(p.ltk, ltk, 16);
-
-    memcpy(_sector, _ns2p_flash(), sizeof(_sector));
-    memcpy(&_sector[NS2P_PAIRING_AT], &p, sizeof(p));
-    flash_hal_write_sector(BOOT_LAYOUT_STAGE_HEADER_OFFSET, _sector, sizeof(_sector), 100);
+    return ns2_pairing_store_save(device_mac, host_mac, ltk);
 }
 
-bool ns2_bt_probe_pairing_load(uint8_t host_mac[6], uint8_t ltk[16])
+bool ns2_bt_probe_pairing_load(const uint8_t device_mac[6], uint8_t host_mac[6], uint8_t ltk[16])
 {
-    ns2p_pairing_s p;
-    memcpy(&p, &_ns2p_flash()[NS2P_PAIRING_AT], sizeof(p));
-    if (p.magic != NS2P_PAIRING_MAGIC)
-        return false;
-    memcpy(host_mac, p.host_mac, 6);
-    memcpy(ltk, p.ltk, 16);
-    return true;
+    return ns2_pairing_store_load(device_mac, host_mac, ltk);
 }
 
 /***********************************************/
@@ -293,7 +275,7 @@ static uint16_t _ns2p_build_gatt(void)
 uint8_t ns2_bt_probe_reconnect_setup(const uint8_t dev_mac[6], uint8_t adv[31])
 {
     uint8_t host_mac[6];
-    if (!ns2_bt_probe_pairing_load(host_mac, _ns2p_ltk))
+    if (!ns2_bt_probe_pairing_load(dev_mac, host_mac, _ns2p_ltk))
         return 0;
 
     // The identity the USB pairing gave the console, now over BLE

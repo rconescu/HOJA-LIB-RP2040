@@ -47,3 +47,7 @@ set(HOJA_COMMON_SOURCES
   ${CORES_C}
   ${TRANSPORTS_C}
 )
+
+if(HOJA_NS2_BLE_PROBE)
+  list(APPEND HOJA_COMMON_SOURCES ${HOJA_LIB_ROOT}/src/utilities/ns2_pairing_store.c)
+endif()
