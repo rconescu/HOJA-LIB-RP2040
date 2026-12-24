@@ -6,6 +6,7 @@
 #include "ns_lib.h"
 
 #include "transport/transport.h"
+#include "transport/transport_bt.h"
 #include "hoja_shared_types.h"
 #include "input/imu.h"
 #include "input/motion_gesture.h"
@@ -250,6 +251,11 @@ void ns_api_hook_set_power(uint8_t shutdown)
     {
         return;
     }
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    if (core_current_params()->transport_type == GAMEPAD_TRANSPORT_BLUETOOTH &&
+        transport_bt_request_native_standby())
+        return;
+#endif
     tp_evt_s pevt = {.evt = TP_EVT_POWERCOMMAND, .evt_powercommand = {.power_command = TP_POWERCOMMAND_SHUTDOWN}};
     transport_evt_cb(pevt);
 }

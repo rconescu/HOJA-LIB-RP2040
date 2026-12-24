@@ -55,6 +55,10 @@
 #include "utilities/pcm.h"
 #include "utilities/switch_reconnect_grace.h"
 #endif
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+#include "utilities/ns2_pairing_store.h"
+#include "drivers/bluetooth/esp32_battery.h"
+#endif
 
 #include "nwii_lib_hid.h"
 
@@ -408,6 +412,9 @@ static floss_timer_t _switch_resume_timer;
 static uint32_t _switch_resume_started_us;
 static bool _switch_resume_active;
 #endif
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+static bool _native_standby_pending;
+#endif
 
 // The config app with no game connected (see _bt_hal_config_app_poll)
 static bool _cfg_hold = false;      // The calls to hosts stop for the app
@@ -580,6 +587,36 @@ static void _bt_hal_shutdown(void)
     _shutdown_pending = true;
 }
 
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+bool transport_bt_request_native_standby(void)
+{
+    if (_native_standby_pending)
+        return true;
+    if (_shutdown_pending || _pairing_mode || _cfg_hold || ble_config_active() ||
+        autodetect_pending() || core_current_reportformat() != CORE_REPORTFORMAT_SWPRO ||
+        esp32_hci_firmware_version() != 0xB005 ||
+        !transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO))
+        return false;
+
+    battery_status_s power = {0};
+    battery_get_status(&power);
+    fuelgauge_status_s gauge = fuelgauge_driver_get_status();
+    uint16_t mv = esp32_hci_battery_mv();
+    if (!power.connected || power.plugged || !gauge.display_available ||
+        mv < 3000 || mv > 4400 || esp32_battery_percent(mv) < 20)
+        return false;
+
+    uint8_t device_mac[6], host_mac[6], ltk[16];
+    transport_mode_mac(device_mac, CORE_REPORTFORMAT_SLIPPI);
+    bool paired = ns2_pairing_store_load(device_mac, host_mac, ltk);
+    memset(ltk, 0, sizeof(ltk));
+    if (!paired)
+        return false;
+    _native_standby_pending = true;
+    return true;
+}
+#endif
+
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
 static bool _bt_hal_switch_resume_power_ok(void)
 {
@@ -613,6 +650,10 @@ static bool _bt_hal_switch_resume_continue(void)
     _bt_hal_switch_resume_stop();
     if (action == SWITCH_RECONNECT_SHUTDOWN)
     {
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+        if (transport_bt_request_native_standby())
+            return false;
+#endif
         _bt_hal_shutdown();
         if (floss_hid_state() == FLOSS_HID_STATE_CONNECTING)
             floss_hid_disconnect();
@@ -1430,6 +1471,11 @@ static void _bt_hal_session_closed(void)
     if (_restart_pending)
         return;
 
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    if (_native_standby_pending)
+        return;
+#endif
+
     if (_bt_hal_is_wii() && _bt_hal_is_stored_identity_valid(gamepad_config->host_mac_wii))
     {
         // Likely a title launch; reconnect unless the Wii says it is powering off (handled on
@@ -1484,6 +1530,7 @@ static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
             _bt_hal_reconnect_retry();
         return;
     }
+
 #endif
     _bt_hal_set_discoverable(true);
 
@@ -2852,6 +2899,18 @@ static void _bt_hal_task(uint64_t timestamp)
         });
         return;
     }
+
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    if (_native_standby_pending)
+    {
+        _native_standby_pending = false;
+        transport_evt_cb((tp_evt_s){
+            .evt = TP_EVT_POWERCOMMAND,
+            .evt_powercommand = {.power_command = TP_POWERCOMMAND_STANDBY},
+        });
+        return;
+    }
+#endif
 
     if (_restart_pending)
     {

@@ -20,6 +20,12 @@
 #include "ns2_lib_usb.h"
 #include "dongle.h"
 #include "utilities/ns2_bt_probe.h"
+#include "utilities/ns2_pairing_store.h"
+
+#if (defined(HOJA_NS2_USB_ENROLL) && HOJA_NS2_USB_ENROLL) || \
+    (defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE)
+#define NS2GC_PERSIST_PAIRING 1
+#endif
 
 // How the console's pairing commands are answered (ns2_usb_pairing_t). Declined: the console
 // skips the key exchange and stores nothing, so a wired controller takes no pairing slot (measured
@@ -80,9 +86,9 @@ static void _ns2gc_decide(ns2gc_host_t host)
     }
 }
 
-#if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
-// Bench: pair like a retail controller and keep the key, for the LE reconnect test. Kept from the
-// task: the hook runs inside the command's reply
+#if defined(NS2GC_PERSIST_PAIRING)
+// The pairing hook runs while constructing the USB reply. Defer the flash write
+// to the USB task, after the reply has been queued.
 static ns2_pairing_s _ns2gc_pairing;
 static volatile bool _ns2gc_pairing_pending = false;
 static uint8_t _ns2gc_device_mac[6];
@@ -96,15 +102,17 @@ void ns2_api_hook_set_pairing(const ns2_pairing_s *pairing)
 
 void core_ns2gc_usb_task(uint64_t now_us)
 {
-#if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
+#if defined(NS2GC_PERSIST_PAIRING)
     if (_ns2gc_pairing_pending)
     {
         _ns2gc_pairing_pending = false;
-        if (!ns2_bt_probe_pairing_save(_ns2gc_device_mac,
-                                       _ns2gc_pairing.host_mac, _ns2gc_pairing.ltk))
+        if (!ns2_pairing_store_save(_ns2gc_device_mac,
+                                    _ns2gc_pairing.host_mac, _ns2gc_pairing.ltk))
         {
+#if defined(HOJA_NS2_PROBE_LOG)
             const uint8_t note[] = {0xE1}; // Console paired, but the bond did not persist
             ns2_bt_probe_record(NS2P_NOTE, note, sizeof(note));
+#endif
         }
     }
 #endif
@@ -490,16 +498,25 @@ bool core_ns2gc_init(core_params_s *params)
         return false;
 
     ns2_device_config_s cfg = {0};
+#if defined(NS2GC_PERSIST_PAIRING)
+    // core_init has only copied the base MAC at this point. transport_init
+    // applies the Slippi mode offset later; derive it now so USB enrollment,
+    // record ID 6 and the radio's wake address all use the same identity.
+    uint8_t native_mac[6];
+    transport_mode_mac(native_mac, CORE_REPORTFORMAT_SLIPPI);
+    core_ns2gc_identity(&cfg, native_mac);
+#else
     core_ns2gc_identity(&cfg, params->transport_dev_mac);
-#if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
+#endif
+#if defined(NS2GC_PERSIST_PAIRING)
     memcpy(_ns2gc_device_mac, cfg.device_mac, sizeof(_ns2gc_device_mac));
 #endif
     cfg.transport = NS2_TRANSPORT_USB;
-#if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
+#if defined(NS2GC_PERSIST_PAIRING)
     cfg.usb_pairing = NS2_USB_PAIRING_NORMAL;
     uint8_t host_mac[6];
     uint8_t ltk[16];
-    bool paired = ns2_bt_probe_pairing_load(params->transport_dev_mac, host_mac, ltk);
+    bool paired = ns2_pairing_store_load(cfg.device_mac, host_mac, ltk);
     if (paired)
         memcpy(cfg.host_mac, host_mac, 6);
 #else
@@ -508,7 +525,7 @@ bool core_ns2gc_init(core_params_s *params)
 
     if (ns2_api_init(&cfg) != NS2_CONFIG_OK)
         return false;
-#if defined(HOJA_NS2_BLE_PROBE) && HOJA_NS2_BLE_PROBE
+#if defined(NS2GC_PERSIST_PAIRING)
     // The key the console confirms when it sees this controller again
     if (paired)
         ns2_api_set_ltk(ltk);

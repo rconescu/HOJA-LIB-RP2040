@@ -37,6 +37,7 @@ typedef enum
     TP_POWERCOMMAND_SHUTDOWN,
     TP_POWERCOMMAND_REBOOT,
     TP_POWERCOMMAND_LOWPOWER,
+    TP_POWERCOMMAND_STANDBY,
 } tp_powercommand_t;
 
 typedef enum

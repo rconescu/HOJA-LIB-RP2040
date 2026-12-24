@@ -118,6 +118,13 @@ __attribute__((weak)) void cb_hoja_shutdown()
 
 }
 
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+__attribute__((weak)) bool cb_hoja_standby()
+{
+  return false;
+}
+#endif
+
 __attribute__((weak)) bool cb_hoja_boot_custom_face_mode(const mapper_input_s *in, core_reportformat_t *format_out)
 {
   (void)in;
@@ -186,6 +193,20 @@ void hoja_shutdown()
     sys_hal_reboot();
   }
 }
+
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+void hoja_standby()
+{
+#if defined(HOJA_TRANSPORT_BT_DRIVER) && (HOJA_TRANSPORT_BT_DRIVER == BT_DRIVER_ESP32HCI)
+  // The standby board hook owns the shared bus and brings the bridge up only
+  // for periodic voltage samples and a deliberate HOME wake.
+  esp32_hci_backend_stop();
+  sys_hal_sleep_ms(10);
+#endif
+  (void)cb_hoja_standby();
+  hoja_shutdown();
+}
+#endif
 
 void hoja_restart()
 {
@@ -552,6 +573,10 @@ static inline void _hoja_task_0_pass(void)
       || analog_static.axis_rx || analog_static.axis_ry)
         analog_task(c0_timestamp);
     }
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    else
+      __asm volatile("wfi");
+#endif
   }
 }
 

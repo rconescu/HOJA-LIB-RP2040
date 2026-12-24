@@ -35,6 +35,9 @@ void transport_bt_radio_off(void);
 // A host is saved for this mode (Switch, Wii or SInput): Auto calls it
 bool transport_bt_host_paired(core_reportformat_t format);
 
+// Defer an opt-in native-wake standby request until the Bluetooth callback returns.
+bool transport_bt_request_native_standby(void);
+
 // Forget the host saved for this mode (Switch, Wii or SInput): its address, its keys, saved at once.
 // False when this Bluetooth backend can't.
 bool transport_bt_forget_supported(void);

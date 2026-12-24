@@ -32,6 +32,13 @@ __attribute__((weak)) bool transport_bt_host_paired(core_reportformat_t format)
     return false;
 }
 
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+__attribute__((weak)) bool transport_bt_request_native_standby(void)
+{
+    return false;
+}
+#endif
+
 __attribute__((weak)) bool transport_bt_forget_supported(void)
 {
     return false;

@@ -74,6 +74,13 @@ void _transport_powercommand(uint8_t command)
 
         case TP_POWERCOMMAND_SHUTDOWN:
         hoja_deinit(hoja_shutdown);
+        break;
+
+#if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+        case TP_POWERCOMMAND_STANDBY:
+        hoja_deinit(hoja_standby);
+        break;
+#endif
 
         case TP_POWERCOMMAND_LOWPOWER:
         // TODO

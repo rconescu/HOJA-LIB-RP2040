@@ -295,6 +295,7 @@ typedef struct
 const hoja_config_s *hoja_config_get(void);
 
 void cb_hoja_shutdown();
+bool cb_hoja_standby();
 // Optional: if true, *format_out is applied for face-button mode selection (use
 // CORE_REPORTFORMAT_UNDEFINED to defer to stored default). If false, the library
 // uses digital and/or hover face logic based on configured input types.
@@ -320,6 +321,7 @@ bool hoja_usb_mode_by_app(void);
 // host it is on comes back as the device that host should see
 void hoja_request_usb_restart(void);
 void hoja_shutdown();
+void hoja_standby();
 void hoja_deinit(callback_t cb);
 void hoja_init(const hoja_config_s *config);
 
