@@ -59,6 +59,7 @@ bool console_hosts_save(const console_hosts_s *hosts);
 
 // Capture a completed Classic pairing without guessing its console type. Re-pairing the same
 // address with a new key clears the old type and wake authorization. Never evicts another host.
+// Preserves automatic selection or the owner's existing manual override.
 // Call from the task loop, not an interrupt or USB/radio callback that cannot tolerate flash writes.
 bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t link_key[16],
                                     uint8_t profile);

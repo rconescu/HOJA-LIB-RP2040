@@ -130,7 +130,8 @@ bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t lin
     memcpy(db.hosts[index].host_mac, host_mac, 6);
     memcpy(db.hosts[index].link_key, link_key, 16);
     db.hosts[index].profile = profile;
-    db.selected = index;
+    // Learning a bond must not silently turn automatic selection into a
+    // persistent manual override, nor replace an owner's existing override.
     return console_hosts_save(&db);
 }
 
