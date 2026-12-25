@@ -109,4 +109,19 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
 #define CONSOLE_HOSTS_CONFIG_REPLY_LEN 17u
 bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN]);
 
+// Opt-in configuration control, carried by the existing USB configuration
+// channel or authenticated BLE configuration session. Command 0xB2 version 1:
+// [id, version, op, index, ...]. SELECT (op 1) is 4 bytes; CONFIRM (op 2)
+// includes type and wake (6 bytes); PROFILE (op 3) includes profile (5 bytes).
+// A five-byte reply [id, version, op, status, index] follows the task write.
+// No Classic key is sent. HHL config blocks and their commands are unchanged.
+#define CONSOLE_HOSTS_CONTROL_ID 0xB2u
+#define CONSOLE_HOSTS_CONTROL_VERSION 1u
+#define CONSOLE_HOSTS_CONTROL_SELECT 1u
+#define CONSOLE_HOSTS_CONTROL_CONFIRM 2u
+#define CONSOLE_HOSTS_CONTROL_PROFILE 3u
+void console_hosts_control_command(const uint8_t *data, uint32_t size);
+void console_hosts_control_task(void);
+void console_hosts_control_fail_pending(void);
+
 #endif

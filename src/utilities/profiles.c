@@ -7,7 +7,8 @@
 #include "input/imu.h"
 #include "usb/webusb.h"
 #include "utilities/settings.h"
-#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+#if (defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE) || \
+    (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL)
 #include "utilities/console_hosts.h"
 #endif
 
@@ -478,7 +479,12 @@ void profiles_task(uint64_t now_us)
 {
     (void)now_us;
     if (!_profiles_ready || (_profiles_tries >= PROFILES_WRITE_TRIES))
+    {
+#if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+        console_hosts_control_fail_pending();
+#endif
         return;
+    }
 
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
     // Write at most one record in a task run. The HHL global settings record
@@ -503,7 +509,8 @@ void profiles_task(uint64_t now_us)
         return;
     }
 
-    switch (_profiles_write_next())
+    profiles_step_t step = _profiles_write_next();
+    switch (step)
     {
         case PROFILES_STEP_FAILED:
             if (++_profiles_tries >= PROFILES_WRITE_TRIES)
@@ -538,6 +545,16 @@ void profiles_task(uint64_t now_us)
 #endif
         _profiles_answer(true);
         _profiles_answer_save(true);
+#if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+        // Defer the optional ID 5 write until a task tick with no HHL or
+        // pairing-capture record write in flight.
+        if (step == PROFILES_STEP_IDLE
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+            && !_profiles_switch_capture_ready
+#endif
+        )
+            console_hosts_control_task();
+#endif
     }
 }
 

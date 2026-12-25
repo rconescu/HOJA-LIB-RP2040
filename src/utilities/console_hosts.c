@@ -4,6 +4,9 @@
 
 #include "hal/record_hal.h"
 #include "utilities/profiles.h"
+#if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+#include "usb/webusb.h"
+#endif
 
 #define CONSOLE_HOSTS_MAGIC 0x54534F48u // HOST, little endian
 #define CONSOLE_HOSTS_VERSION 1u
@@ -322,3 +325,99 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
     out[16] = host->confirmation;
     return true;
 }
+
+#if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+static struct {
+    bool pending;
+    uint8_t op;
+    uint8_t index;
+    uint8_t value;
+    uint8_t wake;
+    const webusb_sink_s *sink;
+} control;
+
+static void _console_hosts_control_reply(uint8_t op, uint8_t index, uint8_t status,
+                                         const webusb_sink_s *sink)
+{
+    if (sink != webusb_get_sink())
+        return; // The request's configuration session has ended.
+    const uint8_t reply[5] = {CONSOLE_HOSTS_CONTROL_ID, CONSOLE_HOSTS_CONTROL_VERSION,
+                              op, status, index};
+    webusb_send_bulk(reply, sizeof(reply));
+}
+
+void console_hosts_control_command(const uint8_t *data, uint32_t size)
+{
+    uint8_t op = size > 2 && data ? data[2] : 0xFFu;
+    uint8_t index = size > 3 && data ? data[3] : CONSOLE_HOSTS_AUTO;
+    const webusb_sink_s *sink = webusb_get_sink();
+    if (!data || size < 4 || data[0] != CONSOLE_HOSTS_CONTROL_ID ||
+        data[1] != CONSOLE_HOSTS_CONTROL_VERSION ||
+        !((op == CONSOLE_HOSTS_CONTROL_SELECT && size == 4) ||
+          (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 6 &&
+           (data[4] == CONSOLE_TYPE_SWITCH_1 || data[4] == CONSOLE_TYPE_SWITCH_2) &&
+           (data[5] == CONSOLE_WAKE_NONE || data[5] == data[4])) ||
+          (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 5 && data[4] < PROFILES_COUNT)))
+    {
+        _console_hosts_control_reply(op, index, 1, sink);
+        return;
+    }
+    if (control.pending)
+    {
+        _console_hosts_control_reply(op, index, 2, sink);
+        return;
+    }
+    control.pending = true;
+    control.op = op;
+    control.index = index;
+    control.value = size > 4 ? data[4] : 0;
+    control.wake = size > 5 ? data[5] : 0;
+    control.sink = sink;
+}
+
+void console_hosts_control_task(void)
+{
+    if (!control.pending)
+        return;
+    const uint8_t op = control.op;
+    const uint8_t index = control.index;
+    const uint8_t value = control.value;
+    const uint8_t wake = control.wake;
+    const webusb_sink_s *sink = control.sink;
+
+    console_hosts_s db;
+    uint8_t status = 0;
+    if (!console_hosts_load(&db))
+        status = 3;
+    else if (op == CONSOLE_HOSTS_CONTROL_SELECT)
+    {
+        if (index != CONSOLE_HOSTS_AUTO && index >= db.count)
+            status = 4;
+        else
+            db.selected = index;
+    }
+    else if (index >= db.count)
+        status = 4;
+    else if (op == CONSOLE_HOSTS_CONTROL_CONFIRM)
+    {
+        db.hosts[index].console_type = value;
+        db.hosts[index].wake = wake;
+        db.hosts[index].confirmation = CONSOLE_CONFIRM_OWNER;
+    }
+    else if (op == CONSOLE_HOSTS_CONTROL_PROFILE)
+        db.hosts[index].profile = value;
+
+    if (!status && !console_hosts_save(&db))
+        status = 3;
+    control.pending = false;
+    _console_hosts_control_reply(op, index, status, sink);
+}
+
+void console_hosts_control_fail_pending(void)
+{
+    if (!control.pending)
+        return;
+    control.pending = false;
+    _console_hosts_control_reply(control.op, control.index, 3, control.sink);
+}
+#endif

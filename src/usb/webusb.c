@@ -7,7 +7,8 @@
 #include "utilities/profiles.h"
 #include "utilities/crc32.h"
 #include "utilities/bench_log.h"
-#if defined(HOJA_GCU_R4K_HOST_CONFIG)
+#if (defined(HOJA_GCU_R4K_HOST_CONFIG) && HOJA_GCU_R4K_HOST_CONFIG) || \
+    (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL)
 #include "utilities/console_hosts.h"
 #endif
 
@@ -367,6 +368,12 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
                 else if (console_hosts_config_reply(data[2], out))
                     webusb_send_bulk(out, sizeof(out));
             }
+        break;
+#endif
+
+#if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+        case CONSOLE_HOSTS_CONTROL_ID:
+            console_hosts_control_command(data, size);
         break;
 #endif
 
