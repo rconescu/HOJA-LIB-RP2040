@@ -1,0 +1,135 @@
+#include "input/face_sequence_runtime.h"
+
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+
+#include <stdatomic.h>
+#include <string.h>
+#include "hal/record_hal.h"
+
+#define FACE_SEQUENCE_RECORD_MAGIC 0x51534546u // FESQ, little endian
+#define FACE_SEQUENCE_RECORD_VERSION 1u
+#define FACE_SEQUENCE_WORDS (sizeof(face_sequence_s) / sizeof(uint32_t))
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT];
+} face_sequence_record_s;
+
+_Static_assert(sizeof(face_sequence_s) == 36u, "face sequence format changed");
+_Static_assert(sizeof(face_sequence_record_s) == 152u, "face sequence record changed");
+_Static_assert(RECORD_HAL_ID_FACE_SEQUENCE == 10u && RECORD_HAL_IDS == 11u,
+               "face sequence record id or count changed");
+
+static atomic_uint_fast32_t active[FACE_SEQUENCE_PROFILE_COUNT][FACE_SEQUENCE_WORDS];
+static atomic_uint_fast32_t generation;
+static face_sequence_state_s states[2];
+static uint32_t seen_generation[2];
+
+static bool all_valid(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
+{
+    if (!profiles)
+        return false;
+    for (uint8_t i = 0; i < FACE_SEQUENCE_PROFILE_COUNT; ++i)
+        if (!face_sequence_valid(&profiles[i], i))
+            return false;
+    return true;
+}
+
+static void publish(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
+{
+    atomic_fetch_add_explicit(&generation, 1, memory_order_seq_cst);
+    for (unsigned i = 0; i < FACE_SEQUENCE_PROFILE_COUNT; ++i) {
+        uint32_t words[FACE_SEQUENCE_WORDS];
+        memcpy(words, &profiles[i], sizeof(words));
+        for (unsigned j = 0; j < FACE_SEQUENCE_WORDS; ++j)
+            atomic_store_explicit(&active[i][j], words[j], memory_order_seq_cst);
+    }
+    atomic_fetch_add_explicit(&generation, 1, memory_order_seq_cst);
+}
+
+void face_sequence_runtime_init(void)
+{
+    face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT] = {0};
+    uint32_t len = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_FACE_SEQUENCE, &len);
+    if (stored && len == sizeof(face_sequence_record_s)) {
+        face_sequence_record_s record;
+        memcpy(&record, stored, sizeof(record));
+        if (record.magic == FACE_SEQUENCE_RECORD_MAGIC &&
+            record.version == FACE_SEQUENCE_RECORD_VERSION && !record.reserved &&
+            all_valid(record.profiles))
+            memcpy(profiles, record.profiles, sizeof(profiles));
+    }
+    publish(profiles);
+}
+
+bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
+{
+    if (!all_valid(profiles))
+        return false;
+    face_sequence_record_s record = {.magic = FACE_SEQUENCE_RECORD_MAGIC,
+                                     .version = FACE_SEQUENCE_RECORD_VERSION};
+    memcpy(record.profiles, profiles, sizeof(record.profiles));
+    uint32_t len = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_FACE_SEQUENCE, &len);
+    if (!stored || len != sizeof(record) || memcmp(stored, &record, len) != 0) {
+        const record_hal_part_s part = {.data = &record, .len = sizeof(record)};
+        if (!record_hal_write(RECORD_HAL_ID_FACE_SEQUENCE, &part, 1))
+            return false;
+    }
+    publish(profiles);
+    return true;
+}
+
+bool face_sequence_runtime_get(face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
+{
+    if (!profiles)
+        return false;
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        uint32_t before = atomic_load_explicit(&generation, memory_order_seq_cst);
+        if (before & 1u)
+            continue;
+        for (unsigned i = 0; i < FACE_SEQUENCE_PROFILE_COUNT; ++i) {
+            uint32_t words[FACE_SEQUENCE_WORDS];
+            for (unsigned j = 0; j < FACE_SEQUENCE_WORDS; ++j)
+                words[j] = (uint32_t)atomic_load_explicit(&active[i][j], memory_order_seq_cst);
+            memcpy(&profiles[i], words, sizeof(words));
+        }
+        if (atomic_load_explicit(&generation, memory_order_seq_cst) == before)
+            return true;
+    }
+    return false;
+}
+
+void face_sequence_runtime_apply(uint8_t core, uint8_t profile, bool connected,
+                                 uint64_t now_us, mapper_input_s *mapped)
+{
+    if (!mapped || core >= 2)
+        return;
+    face_sequence_state_s *state = &states[core];
+    uint32_t before = atomic_load_explicit(&generation, memory_order_seq_cst);
+    if (before & 1u) {
+        face_sequence_reset(state);
+        return;
+    }
+    face_sequence_s sequence = {0};
+    if (profile < FACE_SEQUENCE_PROFILE_COUNT) {
+        uint32_t words[FACE_SEQUENCE_WORDS];
+        for (unsigned i = 0; i < FACE_SEQUENCE_WORDS; ++i)
+            words[i] = (uint32_t)atomic_load_explicit(&active[profile][i], memory_order_seq_cst);
+        memcpy(&sequence, words, sizeof(words));
+    }
+    if (atomic_load_explicit(&generation, memory_order_seq_cst) != before) {
+        face_sequence_reset(state);
+        return;
+    }
+    if (seen_generation[core] != before) {
+        face_sequence_reset(state);
+        seen_generation[core] = before;
+    }
+    face_sequence_apply(state, &sequence, profile, connected, now_us, mapped);
+}
+
+#endif

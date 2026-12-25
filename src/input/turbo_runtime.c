@@ -19,7 +19,7 @@ typedef struct {
 
 _Static_assert(sizeof(turbo_profile_s) == 4u, "turbo profile format changed");
 _Static_assert(sizeof(turbo_record_s) == 24u, "turbo record format changed");
-_Static_assert(RECORD_HAL_ID_TURBO == 9u && RECORD_HAL_IDS == 10u,
+_Static_assert(RECORD_HAL_ID_TURBO == 9u && RECORD_HAL_IDS >= 10u,
                "turbo record id or count changed");
 
 static atomic_uint_fast32_t active[TURBO_PROFILE_COUNT];

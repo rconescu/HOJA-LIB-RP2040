@@ -10,7 +10,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+#define RECORD_HAL_IDS            11u
+#elif defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #define RECORD_HAL_IDS            10u
 #else
 #define RECORD_HAL_IDS             9u
@@ -23,6 +25,7 @@
 #define RECORD_HAL_ID_RADIO         7u // FLOSS radio storage
 #define RECORD_HAL_ID_RGB_RULES     8u // Versioned optional lighting rules
 #define RECORD_HAL_ID_TURBO         9u // GCU opt-in automation; absent on other boards
+#define RECORD_HAL_ID_FACE_SEQUENCE 10u // GCU opt-in face sequences
 #define RECORD_HAL_SECTOR_LEN      4096u // One record per flash sector
 #define RECORD_HAL_HEADER_LEN      20u
 #define RECORD_HAL_PAYLOAD_MAX_LEN (RECORD_HAL_SECTOR_LEN - RECORD_HAL_HEADER_LEN)

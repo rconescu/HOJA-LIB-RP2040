@@ -26,6 +26,12 @@
 #include "hal/sys_hal.h"
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/turbo_runtime.h"
+#endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+#include "input/face_sequence_runtime.h"
+#endif
+#if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
+    (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
 #include "transport/transport.h"
 #include "utilities/profiles.h"
 #endif
@@ -1168,6 +1174,9 @@ void mapper_init()
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     turbo_runtime_init();
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+    face_sequence_runtime_init();
+#endif
     _mapper_refresh_default_codes();
 
     const core_reportformat_t report_format = core_current_reportformat();
@@ -1436,11 +1445,21 @@ mapper_input_s mapper_get_input()
     _all_inputs.inputs[INPUT_CODE_RY_UP] = joysticks.ry > 0 ? joysticks.ry : 0;
     _all_inputs.inputs[INPUT_CODE_RY_DOWN] = joysticks.ry < 0 ? -joysticks.ry : 0;
 
-#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+#if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
+    (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
     mapper_input_s output = _mapper_operation(&_standard_op);
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     turbo_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
                         transport_current_connection() == TP_CONNSTAT_CONNECTED,
                         sys_hal_now_us(), &output);
+#endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+    // Sequence outputs are applied after turbo so synthetic presses cannot
+    // inadvertently start or inherit a turbo phase.
+    face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
+                                transport_current_connection() == TP_CONNSTAT_CONNECTED,
+                                sys_hal_now_us(), &output);
+#endif
     return output;
 #else
     return _mapper_operation(&_standard_op);
