@@ -134,6 +134,63 @@ bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t lin
     return console_hosts_save(&db);
 }
 
+static int _console_hosts_find(const console_hosts_s *db, const uint8_t host_mac[6])
+{
+    if (!host_mac)
+        return -1;
+    for (uint8_t i = 0; i < db->count; ++i)
+        if (memcmp(db->hosts[i].host_mac, host_mac, 6) == 0)
+            return i;
+    return -1;
+}
+
+bool console_hosts_confirm(const uint8_t host_mac[6], console_type_t type,
+                           console_confirm_t evidence, console_wake_t wake)
+{
+    if (!host_mac || (type != CONSOLE_TYPE_SWITCH_1 && type != CONSOLE_TYPE_SWITCH_2) ||
+        evidence < CONSOLE_CONFIRM_OWNER || evidence > CONSOLE_CONFIRM_PROTOCOL ||
+        (wake != CONSOLE_WAKE_NONE && wake != (console_wake_t)type))
+        return false;
+    console_hosts_s db;
+    if (!console_hosts_load(&db))
+        return false;
+    int index = _console_hosts_find(&db, host_mac);
+    if (index < 0)
+        return false;
+    db.hosts[index].console_type = type;
+    db.hosts[index].confirmation = evidence;
+    db.hosts[index].wake = wake;
+    return console_hosts_save(&db);
+}
+
+bool console_hosts_select(uint8_t selected)
+{
+    console_hosts_s db;
+    if (!console_hosts_load(&db) ||
+        (selected != CONSOLE_HOSTS_AUTO && selected >= db.count))
+        return false;
+    db.selected = selected;
+    return console_hosts_save(&db);
+}
+
+bool console_hosts_forget_classic(const uint8_t host_mac[6])
+{
+    console_hosts_s db;
+    if (!console_hosts_load(&db))
+        return false;
+    int index = _console_hosts_find(&db, host_mac);
+    if (index < 0)
+        return false;
+    for (uint8_t i = (uint8_t)index; i + 1 < db.count; ++i)
+        db.hosts[i] = db.hosts[i + 1];
+    memset(&db.hosts[--db.count], 0, sizeof(db.hosts[0]));
+    if (db.selected == (uint8_t)index)
+        db.selected = CONSOLE_HOSTS_AUTO;
+    else if (db.selected != CONSOLE_HOSTS_AUTO && db.selected > (uint8_t)index)
+        --db.selected;
+    return console_hosts_save(&db);
+}
+
 int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX])
 {
     if (!_console_hosts_valid(hosts) || !available)

@@ -63,6 +63,19 @@ bool console_hosts_save(const console_hosts_s *hosts);
 bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t link_key[16],
                                     uint8_t profile);
 
+// A trusted owner action or verified protocol/USB identity may confirm the console type.
+// USB pairing by itself is not proof of Switch 1 versus Switch 2. The caller must supply
+// the evidence; this function never infers type from the address or link key.
+bool console_hosts_confirm(const uint8_t host_mac[6], console_type_t type,
+                           console_confirm_t evidence, console_wake_t wake);
+
+// Manual override or automatic preference. A missing/corrupt record is never replaced.
+bool console_hosts_select(uint8_t selected);
+
+// Remove a host and its saved Classic key from this database. The caller must separately
+// forget the radio bond and the manufacturer's active pairing if either refers to this host.
+bool console_hosts_forget_classic(const uint8_t host_mac[6]);
+
 // Choose a host among available entries. Manual selection never silently falls back.
 // Returns -1 if no eligible host exists.
 int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX]);
