@@ -308,6 +308,16 @@ bool console_hosts_legacy_wake_allowed(const console_hosts_s *hosts,
             return false;
     }
 
+    if (_console_hosts_valid(hosts) && hosts->selected == CONSOLE_HOSTS_AUTO)
+    {
+        int index = _console_hosts_find(hosts, legacy_mac);
+        if (index >= 0 &&
+            memcmp(hosts->hosts[index].link_key, legacy_key, 16) == 0 &&
+            hosts->hosts[index].confirmation != CONSOLE_CONFIRM_NONE)
+            return hosts->hosts[index].console_type == CONSOLE_TYPE_SWITCH_2 &&
+                   hosts->hosts[index].wake == CONSOLE_WAKE_SWITCH_2;
+    }
+
     if (_console_hosts_valid(hosts) && hosts->selected != CONSOLE_HOSTS_AUTO)
     {
         console_host_s chosen[CONSOLE_HOSTS_ATTEMPTS_MAX];
