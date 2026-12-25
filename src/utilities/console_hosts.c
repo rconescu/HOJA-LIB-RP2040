@@ -515,9 +515,13 @@ void console_hosts_control_task(void)
         status = 5; // Slot changed after the owner's read: no record write.
     else if (op == CONSOLE_HOSTS_CONTROL_CONFIRM)
     {
+        // Updating a wake preference for the same verified console must not
+        // downgrade stronger USB or protocol evidence to owner-only evidence.
+        if (db.hosts[index].console_type != value ||
+            db.hosts[index].confirmation == CONSOLE_CONFIRM_NONE)
+            db.hosts[index].confirmation = CONSOLE_CONFIRM_OWNER;
         db.hosts[index].console_type = value;
         db.hosts[index].wake = wake;
-        db.hosts[index].confirmation = CONSOLE_CONFIRM_OWNER;
     }
     else if (op == CONSOLE_HOSTS_CONTROL_PROFILE)
         db.hosts[index].profile = value;
