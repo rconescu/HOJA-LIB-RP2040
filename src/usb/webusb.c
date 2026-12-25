@@ -363,6 +363,12 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
         break;
 #endif
 
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+        case 0xB7u:
+            profiles_restore_webusb(data, size);
+        break;
+#endif
+
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
         case RGB_RULES_CONFIG_ID:
             rgb_rules_config_command(data, size);

@@ -11,6 +11,9 @@
 #include "input/imu.h"
 #include "usb/webusb.h"
 #include "utilities/settings.h"
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+#include "utilities/crc32.h"
+#endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
 #include "devices/animations/rgb_rules_config.h"
 #endif
@@ -118,6 +121,9 @@ _Static_assert(sizeof(profile_s) <= RECORD_HAL_PAYLOAD_MAX_LEN, "a profile fills
 #if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
 _Static_assert(sizeof(profile_s) <= 255u * 32u, "profile snapshot part index overflow");
 #endif
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+_Static_assert(sizeof(profile_s) <= 255u * 32u, "profile restore part index overflow");
+#endif
 _Static_assert(sizeof(profiles_global_head_s) + sizeof(settings_live_s) <= RECORD_HAL_PAYLOAD_MAX_LEN,
                "the global settings fill more than their record");
 
@@ -133,6 +139,25 @@ static uint8_t _profiles_tries = 0; // Failed writes in a row
 static bool _profiles_upgrade_global = false;
 static uint8_t _profiles_upgrade_mask = 0;
 static profiles_request_s _profiles_request;
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+// One SRAM staging buffer, never an XIP pointer or a write from WebUSB.
+// The task-loop counter bounds an abandoned transaction even if no app reply
+// arrives. All operations run on the same settings core as profiles_task.
+#define PROFILES_RESTORE_TTL_TICKS 2000u // 32 s at the 16 ms profile task interval
+typedef enum {RESTORE_IDLE, RESTORE_RECEIVING, RESTORE_QUEUED} restore_state_t;
+static struct {
+    restore_state_t state;
+    uint8_t profile;
+    uint8_t next_part;
+    uint32_t token;
+    uint32_t old_crc;
+    uint32_t new_crc;
+    uint32_t expires;
+    const webusb_sink_s *sink;
+    profile_s staged;
+} _profiles_restore;
+static uint32_t _profiles_restore_tick;
+#endif
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
 // High bits are a connection epoch, low byte is profile+1 or zero. A single
 // atomic word prevents a disconnect from erasing a newer host's request.
@@ -394,6 +419,71 @@ static bool _profiles_pending(void)
            _profiles_upgrade_mask;
 }
 
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+static uint32_t _profiles_restore_u32(const uint8_t *data)
+{
+    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+           ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+}
+
+static void _profiles_restore_reply(uint8_t op, uint8_t status, uint8_t profile,
+                                    uint8_t next_part, uint32_t token,
+                                    const webusb_sink_s *sink)
+{
+    if (sink != webusb_get_sink())
+        return;
+    uint8_t out[10] = {0xB7u, 1u, op, status, profile, next_part};
+    for (uint8_t i = 0; i < 4u; ++i)
+        out[6u + i] = (uint8_t)(token >> (8u * i));
+    webusb_send_bulk(out, sizeof(out));
+}
+
+static bool _profiles_restore_current(uint8_t profile, uint32_t *crc,
+                                      const uint8_t **bytes)
+{
+    uint32_t len = 0;
+    const uint8_t *current = record_hal_find_with_crc(
+        (uint16_t)(PROFILES_RECORD_FIRST + profile), &len, crc);
+    if (!current || len != sizeof(profile_s))
+        return false;
+    if (bytes)
+        *bytes = current;
+    return true;
+}
+
+// Called only after ordinary HHL profile/global writes have finished. The
+// previous whole record survives a torn flash write in record_hal.
+static void _profiles_restore_task(void)
+{
+    const uint8_t profile = _profiles_restore.profile;
+    const uint32_t token = _profiles_restore.token;
+    const webusb_sink_s *sink = _profiles_restore.sink;
+    uint32_t crc = 0;
+    const uint8_t *current = NULL;
+    uint8_t status = 0;
+    if (profile == _profiles_active || _profiles_request.waiting ||
+        _profiles_request.automatic || _profiles_save_reply_pending ||
+        !_profiles_restore_current(profile, &crc, &current) ||
+        crc != _profiles_restore.old_crc)
+        status = 3u; // The target changed after staging.
+    else if (memcmp(current, &_profiles_restore.staged, sizeof(profile_s)) != 0)
+    {
+        const record_hal_part_s part = {
+            .data = &_profiles_restore.staged, .len = sizeof(profile_s),
+        };
+        if (!record_hal_write((uint16_t)(PROFILES_RECORD_FIRST + profile), &part, 1u) ||
+            !_profiles_restore_current(profile, &crc, &current) ||
+            crc != _profiles_restore.new_crc ||
+            memcmp(current, &_profiles_restore.staged, sizeof(profile_s)) != 0)
+            status = 5u; // Inspect the durable record before retrying.
+    }
+    if (!status)
+        memcpy(_profiles_names[profile], _profiles_restore.staged.name, PROFILES_NAME_LEN);
+    _profiles_restore.state = RESTORE_IDLE;
+    _profiles_restore_reply(2u, status, profile, 0u, token, sink);
+}
+#endif
+
 // --- Settings from older firmware ---
 
 // Where a profile's gyro sensitivity sits in its record
@@ -437,6 +527,10 @@ static bool _profiles_write_upgraded(uint8_t profile)
 
 void profiles_init(void)
 {
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+    memset(&_profiles_restore, 0, sizeof(_profiles_restore));
+    _profiles_restore_tick = 0;
+#endif
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
     atomic_store_explicit(&_profiles_host_request, 0u, memory_order_relaxed);
 #endif
@@ -576,8 +670,22 @@ static void _profiles_answer_save(bool done)
 void profiles_task(uint64_t now_us)
 {
     (void)now_us;
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+    ++_profiles_restore_tick;
+    if (_profiles_restore.state != RESTORE_IDLE &&
+        (int32_t)(_profiles_restore_tick - _profiles_restore.expires) >= 0)
+        _profiles_restore.state = RESTORE_IDLE;
+#endif
     if (!_profiles_ready || (_profiles_tries >= PROFILES_WRITE_TRIES))
     {
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+        if (_profiles_restore.state == RESTORE_QUEUED)
+        {
+            _profiles_restore_reply(2u, 5u, _profiles_restore.profile, 0u,
+                                    _profiles_restore.token, _profiles_restore.sink);
+            _profiles_restore.state = RESTORE_IDLE;
+        }
+#endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
         rgb_rules_config_fail_pending();
 #endif
@@ -683,6 +791,13 @@ void profiles_task(uint64_t now_us)
 #endif
         _profiles_answer(true);
         _profiles_answer_save(true);
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+        if (step == PROFILES_STEP_IDLE && _profiles_restore.state == RESTORE_QUEUED)
+        {
+            _profiles_restore_task();
+            return; // At most one record-store write per settings tick.
+        }
+#endif
 #if (defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES) || \
     (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL) || \
     (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
@@ -786,5 +901,97 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
     out[9] = (uint8_t)(checksum >> 24);
     memcpy(&out[10], &profile[offset], count);
     webusb_send_bulk(out, (uint16_t)(10u + count));
+}
+#endif
+
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+// Private, opt-in inactive-profile restore. The app must bind its archive to
+// this firmware pair/device and re-read the current record before BEGIN. The
+// firmware independently checks the current CRC again at BEGIN and COMMIT.
+void profiles_restore_webusb(const uint8_t *data, uint32_t size)
+{
+    if (!data || size < 8u || data[0] != 0xB7u || data[1] != 1u ||
+        data[3] >= PROFILES_COUNT)
+        return;
+    const uint8_t op = data[2];
+    const uint8_t profile = data[3];
+    const uint32_t token = _profiles_restore_u32(&data[4]);
+    const webusb_sink_s *sink = webusb_get_sink();
+    uint8_t status = 1u; // Invalid request or unavailable record.
+    uint8_t next_part = 0u;
+
+    if (op == 0u && size == 18u && token != 0u)
+    {
+        uint32_t crc = 0;
+        const uint16_t len = (uint16_t)data[8] | ((uint16_t)data[9] << 8);
+        if (_profiles_restore.state != RESTORE_IDLE)
+            status = 2u; // Another transaction is active.
+        else if (_profiles_ready && profile != _profiles_active &&
+                 !_profiles_pending() && !_profiles_request.waiting &&
+                 !_profiles_request.automatic && !_profiles_save_reply_pending &&
+                 _profiles_tries < PROFILES_WRITE_TRIES &&
+                 len == sizeof(profile_s) &&
+                 _profiles_restore_current(profile, &crc, NULL) &&
+                 crc == _profiles_restore_u32(&data[10]))
+        {
+            _profiles_restore.state = RESTORE_RECEIVING;
+            _profiles_restore.profile = profile;
+            _profiles_restore.token = token;
+            _profiles_restore.old_crc = crc;
+            _profiles_restore.new_crc = _profiles_restore_u32(&data[14]);
+            _profiles_restore.next_part = 0u;
+            _profiles_restore.sink = sink;
+            _profiles_restore.expires = _profiles_restore_tick + PROFILES_RESTORE_TTL_TICKS;
+            status = 0u;
+        }
+    }
+    else if (op == 1u && size >= 11u && size <= 42u &&
+             _profiles_restore.state == RESTORE_RECEIVING &&
+             _profiles_restore.profile == profile && _profiles_restore.token == token &&
+             _profiles_restore.sink == sink)
+    {
+        const uint8_t part = data[8];
+        const uint32_t offset = (uint32_t)part * 32u;
+        const uint8_t count = data[9];
+        const uint8_t expected = (uint8_t)(offset < sizeof(profile_s) ?
+            (sizeof(profile_s) - offset < 32u ? sizeof(profile_s) - offset : 32u) : 0u);
+        if (part == _profiles_restore.next_part && count == expected &&
+            count > 0u && size == (uint32_t)(10u + count))
+        {
+            memcpy((uint8_t *)&_profiles_restore.staged + offset, &data[10], count);
+            ++_profiles_restore.next_part;
+            _profiles_restore.expires = _profiles_restore_tick + PROFILES_RESTORE_TTL_TICKS;
+            status = 0u;
+            next_part = _profiles_restore.next_part;
+        }
+        else
+            status = 3u; // Missing, repeated or malformed part.
+    }
+    else if (op == 2u && size == 8u &&
+             _profiles_restore.state == RESTORE_RECEIVING &&
+             _profiles_restore.profile == profile && _profiles_restore.token == token &&
+             _profiles_restore.sink == sink)
+    {
+        if ((uint32_t)_profiles_restore.next_part * 32u < sizeof(profile_s))
+            status = 3u;
+        else if (crc32_compute((const uint8_t *)&_profiles_restore.staged,
+                               sizeof(profile_s)) != _profiles_restore.new_crc)
+            status = 4u;
+        else
+        {
+            _profiles_restore.state = RESTORE_QUEUED;
+            _profiles_restore.expires = _profiles_restore_tick + PROFILES_RESTORE_TTL_TICKS;
+            return; // Task replies only after a durable write and readback.
+        }
+    }
+    else if (op == 3u && size == 8u &&
+             _profiles_restore.state != RESTORE_IDLE &&
+             _profiles_restore.profile == profile && _profiles_restore.token == token &&
+             _profiles_restore.sink == sink)
+    {
+        _profiles_restore.state = RESTORE_IDLE;
+        status = 0u;
+    }
+    _profiles_restore_reply(op, status, profile, next_part, token, sink);
 }
 #endif

@@ -85,4 +85,10 @@ void profiles_webusb(const uint8_t *data, uint32_t size);
 void profiles_snapshot_webusb(const uint8_t *data, uint32_t size);
 #endif
 
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
+// GCU-only SRAM-staged restoration of one inactive saved profile. COMMIT is
+// queued to profiles_task; this WebUSB handler never writes flash directly.
+void profiles_restore_webusb(const uint8_t *data, uint32_t size);
+#endif
+
 #endif
