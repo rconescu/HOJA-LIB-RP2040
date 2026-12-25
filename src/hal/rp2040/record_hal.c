@@ -109,6 +109,20 @@ const uint8_t *record_hal_find(uint16_t id, uint32_t *len)
     return (const uint8_t *)(h + 1);
 }
 
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+const uint8_t *record_hal_find_with_crc(uint16_t id, uint32_t *len, uint32_t *crc)
+{
+    if ((id >= RECORD_HAL_IDS) || (_record_hal_current[id] == RECORD_HAL_NONE))
+        return NULL;
+    const record_hal_header_s *h = _record_hal_at(_record_hal_current[id]);
+    if (len)
+        *len = h->length;
+    if (crc)
+        *crc = h->crc32;
+    return (const uint8_t *)(h + 1);
+}
+#endif
+
 bool record_hal_write(uint16_t id, const record_hal_part_s *parts, uint8_t count)
 {
     uint32_t len = 0;
@@ -170,6 +184,15 @@ const uint8_t *record_hal_find(uint16_t id, uint32_t *len)
     (void)len;
     return NULL;
 }
+
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+const uint8_t *record_hal_find_with_crc(uint16_t id, uint32_t *len, uint32_t *crc)
+{
+    if (crc)
+        *crc = 0;
+    return record_hal_find(id, len);
+}
+#endif
 
 bool record_hal_write(uint16_t id, const record_hal_part_s *parts, uint8_t count)
 {

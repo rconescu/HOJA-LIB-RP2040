@@ -115,6 +115,9 @@ _Static_assert(PROFILES_RECORD_FIRST + PROFILES_COUNT <= RECORD_HAL_ID_CONSOLE_H
 _Static_assert(PROFILES_COUNT <= 8u, "a bit per profile in _profiles_dirty_mask");
 _Static_assert(PROFILES_PARTS_LEN <= RECORD_HAL_PARTS_MAX, "a profile's record in one write");
 _Static_assert(sizeof(profile_s) <= RECORD_HAL_PAYLOAD_MAX_LEN, "a profile fills more than its record");
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+_Static_assert(sizeof(profile_s) <= 255u * 32u, "profile snapshot part index overflow");
+#endif
 _Static_assert(sizeof(profiles_global_head_s) + sizeof(settings_live_s) <= RECORD_HAL_PAYLOAD_MAX_LEN,
                "the global settings fill more than their record");
 
@@ -729,3 +732,59 @@ void profiles_webusb(const uint8_t *data, uint32_t size)
     }
     _profiles_reply(op, profile, done);
 }
+
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+// Request [B6, version=1, profile, part], where part FF is metadata. Replies
+// carry the whole-record CRC on every part so a reader can reject a record
+// replaced during transfer. An owner app must also compare two complete passes.
+void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
+{
+    if (!data || size != 4 || data[0] != PROFILES_SNAPSHOT_ID || data[1] != 1u ||
+        data[2] >= PROFILES_COUNT)
+        return;
+
+    const uint8_t index = data[2];
+    const uint8_t part = data[3];
+    uint32_t len = 0;
+    uint32_t checksum = 0;
+    const uint8_t *profile = record_hal_find_with_crc(
+        (uint16_t)(PROFILES_RECORD_FIRST + index), &len, &checksum);
+    // Status 1 means unavailable or an unsupported record size. Never expose
+    // an arbitrary record or fall back to live RAM for an inactive profile.
+    const bool valid = _profiles_ready && profile && len == sizeof(profile_s);
+    uint8_t out[64] = {PROFILES_SNAPSHOT_ID, 1u, index, part, valid ? 0u : 1u};
+    if (!valid)
+    {
+        webusb_send_bulk(out, 11u);
+        return;
+    }
+
+    if (part == 0xFFu)
+    {
+        out[5] = (uint8_t)len;
+        out[6] = (uint8_t)(len >> 8);
+        out[7] = (uint8_t)checksum;
+        out[8] = (uint8_t)(checksum >> 8);
+        out[9] = (uint8_t)(checksum >> 16);
+        out[10] = (uint8_t)(checksum >> 24);
+        webusb_send_bulk(out, 11u);
+        return;
+    }
+
+    const uint32_t offset = (uint32_t)part * 32u;
+    if (offset >= len)
+    {
+        out[4] = 2u; // Invalid part, with no payload.
+        webusb_send_bulk(out, 11u);
+        return;
+    }
+    const uint8_t count = (uint8_t)((len - offset < 32u) ? len - offset : 32u);
+    out[5] = count;
+    out[6] = (uint8_t)checksum;
+    out[7] = (uint8_t)(checksum >> 8);
+    out[8] = (uint8_t)(checksum >> 16);
+    out[9] = (uint8_t)(checksum >> 24);
+    memcpy(&out[10], &profile[offset], count);
+    webusb_send_bulk(out, (uint16_t)(10u + count));
+}
+#endif

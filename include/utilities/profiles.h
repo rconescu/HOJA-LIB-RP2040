@@ -78,4 +78,11 @@ profiles_pair_capture_status_t profiles_switch_pair_capture_status(void);
 // answered here; the others from profiles_task.
 void profiles_webusb(const uint8_t *data, uint32_t size);
 
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+// GCU-only read-only access to the four durable profile records. This does not
+// switch the live profile or include the global pairing/calibration record.
+#define PROFILES_SNAPSHOT_ID 0xB6u
+void profiles_snapshot_webusb(const uint8_t *data, uint32_t size);
+#endif
+
 #endif

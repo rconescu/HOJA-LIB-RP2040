@@ -44,6 +44,11 @@ bool record_hal_init(void);
 // An id's newest copy, or NULL. The pointer is into flash (XIP): valid until a later write, which may
 // reuse its sector.
 const uint8_t *record_hal_find(uint16_t id, uint32_t *len);
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+// Same newest validated record, with its stored CRC32. A reader can detect a
+// record replaced mid-transfer without recomputing its entire payload per chunk.
+const uint8_t *record_hal_find_with_crc(uint16_t id, uint32_t *len, uint32_t *crc);
+#endif
 
 // A new copy of an id, from parts back to back. A part may point into the store (an id's newest copy):
 // every part is read before anything is written. From the core the task loop runs on: the other core
