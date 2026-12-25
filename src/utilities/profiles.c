@@ -2,6 +2,9 @@
 
 #include <stddef.h>
 #include <string.h>
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+#include <stdatomic.h>
+#endif
 
 #include "hal/record_hal.h"
 #include "input/imu.h"
@@ -116,9 +119,9 @@ static bool _profiles_upgrade_global = false;
 static uint8_t _profiles_upgrade_mask = 0;
 static profiles_request_s _profiles_request;
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
-static bool _profiles_switch_capture_pending;
+static atomic_bool _profiles_switch_capture_pending;
 static bool _profiles_switch_capture_ready;
-static profiles_pair_capture_status_t _profiles_switch_capture_status;
+static atomic_uint _profiles_switch_capture_status;
 #endif
 
 uint8_t profiles_active_index(void)
@@ -440,16 +443,19 @@ bool profiles_save(void)
 void profiles_queue_switch_pair_capture(void)
 {
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
-    _profiles_switch_capture_pending = _profiles_ready;
+    // The callback can run on the other RP2040 core. Publish the status
+    // before the task sees the request; the record write remains in the task.
     _profiles_switch_capture_status = _profiles_ready ? PROFILES_PAIR_CAPTURE_QUEUED :
                                                        PROFILES_PAIR_CAPTURE_STORAGE_UNAVAILABLE;
+    atomic_store_explicit(&_profiles_switch_capture_pending, _profiles_ready, memory_order_release);
 #endif
 }
 
 profiles_pair_capture_status_t profiles_switch_pair_capture_status(void)
 {
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
-    return _profiles_switch_capture_status;
+    return (profiles_pair_capture_status_t)atomic_load_explicit(
+        &_profiles_switch_capture_status, memory_order_acquire);
 #else
     return PROFILES_PAIR_CAPTURE_IDLE;
 #endif
@@ -518,7 +524,7 @@ void profiles_task(uint64_t now_us)
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
                 if (_profiles_switch_capture_pending || _profiles_switch_capture_ready)
                     _profiles_switch_capture_status = PROFILES_PAIR_CAPTURE_HHL_SAVE_FAILED;
-                _profiles_switch_capture_pending = false;
+                atomic_store_explicit(&_profiles_switch_capture_pending, false, memory_order_release);
                 _profiles_switch_capture_ready = false;
 #endif
                 _profiles_answer(false);
@@ -537,9 +543,8 @@ void profiles_task(uint64_t now_us)
     if (!_profiles_pending())
     {
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
-        if (_profiles_switch_capture_pending)
+        if (atomic_exchange_explicit(&_profiles_switch_capture_pending, false, memory_order_acq_rel))
         {
-            _profiles_switch_capture_pending = false;
             _profiles_switch_capture_ready = true;
         }
 #endif
