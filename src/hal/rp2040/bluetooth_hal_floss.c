@@ -39,7 +39,8 @@
 #include "utilities/sysmon.h"
 #include "devices/rgb.h"
 #if (defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC) || \
-    (defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD)
+    (defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD) || \
+    (defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL)
 #include "utilities/console_hosts.h"
 #endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
@@ -1336,6 +1337,31 @@ static void _bt_hal_reconnect_saved_host(void)
     default:
     case CORE_REPORTFORMAT_SWPRO:
     {
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL
+        console_hosts_s hosts;
+        if (console_hosts_load(&hosts) && hosts.selected != CONSOLE_HOSTS_AUTO)
+        {
+            console_host_s attempt[CONSOLE_HOSTS_ATTEMPTS_MAX];
+            if (console_hosts_plan_attempts(&hosts, gamepad_config->host_mac_switch,
+                                            switchpair_config->link_key, attempt) != 1)
+            {
+                // A stale manual choice never silently reconnects to HHL's
+                // other saved console. The owner can return to automatic.
+                _bt_hal_set_discoverable(true);
+                return;
+            }
+            _bt_hal_addr_from_hoja(attempt[0].host_mac, &addr);
+            floss_link_key_t manual_key;
+            _bt_hal_reverse_bytes(attempt[0].link_key, manual_key.key, 16);
+            manual_key.type = 0x04;
+            const floss_bond_t *manual_bond = floss_gap_bond_find(&addr);
+            if (!manual_bond || memcmp(manual_bond->key.key, manual_key.key, 16))
+                floss_gap_bond_add(&addr, &manual_key);
+            memset(&manual_key, 0, sizeof(manual_key));
+            floss_hid_connect(&addr);
+            return;
+        }
+#endif
         if (!_bt_hal_is_stored_identity_valid(switchpair_config->link_key))
         {
             _bt_hal_set_discoverable(true);
