@@ -120,6 +120,7 @@ bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t lin
             return false;
         ++db.count;
         db.hosts[index].priority = index;
+        db.hosts[index].profile = profile;
     }
     else if (memcmp(db.hosts[index].link_key, link_key, 16) != 0)
     {
@@ -129,7 +130,9 @@ bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t lin
     }
     memcpy(db.hosts[index].host_mac, host_mac, 6);
     memcpy(db.hosts[index].link_key, link_key, 16);
-    db.hosts[index].profile = profile;
+    // A re-pair must not overwrite the profile the owner assigned to an
+    // existing console. The argument is only the initial profile for a new
+    // host; replacing a key separately revokes wake confirmation above.
     // Learning a bond must not silently turn automatic selection into a
     // persistent manual override, nor replace an owner's existing override.
     return console_hosts_save(&db);
@@ -204,4 +207,41 @@ int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOL
         if (available[i] && (best < 0 || hosts->hosts[i].priority < hosts->hosts[best].priority))
             best = i;
     return best;
+}
+
+bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN])
+{
+    if (!out)
+        return false;
+
+    memset(out, 0, CONSOLE_HOSTS_CONFIG_REPLY_LEN);
+    out[0] = CONSOLE_HOSTS_CONFIG_ID;
+    out[1] = CONSOLE_HOSTS_CONFIG_VERSION;
+    out[5] = index;
+
+    console_hosts_s db;
+    if (!console_hosts_load(&db))
+    {
+        out[2] = 1;
+        return true;
+    }
+
+    out[3] = db.count;
+    out[4] = db.selected;
+    if (index == CONSOLE_HOSTS_CONFIG_HEADER_ONLY)
+        return true;
+    if (index >= db.count)
+    {
+        out[2] = 2;
+        return true;
+    }
+
+    const console_host_s *host = &db.hosts[index];
+    memcpy(&out[6], host->host_mac, sizeof(host->host_mac));
+    out[12] = host->console_type;
+    out[13] = host->wake;
+    out[14] = host->profile;
+    out[15] = host->priority;
+    out[16] = host->confirmation;
+    return true;
 }

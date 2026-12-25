@@ -7,6 +7,9 @@
 #include "utilities/profiles.h"
 #include "utilities/crc32.h"
 #include "utilities/bench_log.h"
+#if defined(HOJA_GCU_R4K_HOST_CONFIG)
+#include "utilities/console_hosts.h"
+#endif
 
 #include "input/analog.h"
 #include "input/imu.h"
@@ -343,6 +346,21 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
         case WEBUSB_ID_PROFILE:
             profiles_webusb(data, size);
         break;
+
+#if defined(HOJA_GCU_R4K_HOST_CONFIG)
+        case WEBUSB_ID_CONSOLE_HOSTS:
+            // An explicit, authenticated BLE configuration session or the
+            // existing USB configuration channel reaches this dispatcher.
+            // Reject trailing bytes so a future write opcode cannot be
+            // mistaken for this read-only protocol version.
+            if (size == 3 && data[1] == CONSOLE_HOSTS_CONFIG_VERSION)
+            {
+                uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN];
+                if (console_hosts_config_reply(data[2], out))
+                    webusb_send_bulk(out, sizeof(out));
+            }
+        break;
+#endif
 
         case WEBUSB_ID_INPUT_COMMAND:
             if (size < 3)

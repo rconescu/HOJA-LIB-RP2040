@@ -81,4 +81,15 @@ bool console_hosts_forget_classic(const uint8_t host_mac[6]);
 // Returns -1 if no eligible host exists.
 int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX]);
 
+// Read-only version 1 configuration reply. Request: [0xB1, 1, index], where
+// index 0xFF requests only the header. Reply is 17 bytes, zero padded:
+// [id, version, status, count, selected, index, MAC(6), type, wake, profile,
+//  priority, confirmation]. No Classic link key is ever returned.
+// Status: 0 success, 1 absent/invalid database, 2 index out of range.
+#define CONSOLE_HOSTS_CONFIG_ID 0xB1u
+#define CONSOLE_HOSTS_CONFIG_VERSION 1u
+#define CONSOLE_HOSTS_CONFIG_HEADER_ONLY 0xFFu
+#define CONSOLE_HOSTS_CONFIG_REPLY_LEN 17u
+bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN]);
+
 #endif
