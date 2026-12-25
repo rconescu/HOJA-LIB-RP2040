@@ -1414,7 +1414,8 @@ mapper_input_s mapper_get_translated_input()
     return _mapper_operation(&_translated_op);
 }
 
-#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+#if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
+    (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
 static bool _mapper_physical_code_down(const mapper_input_s *raw, mapper_input_code_t code)
 {
     return code >= 0 && code < INPUT_CODE_MAX &&
@@ -1435,6 +1436,30 @@ static bool _mapper_manufacturer_macro_active(const mapper_input_s *raw)
         return true;
     return _mapper_physical_code_down(raw, sync[0]) &&
            (sync[1] == INPUT_CODE_UNUSED || _mapper_physical_code_down(raw, sync[1]));
+}
+
+// Optional automation addresses the first four mapped output slots as a
+// four-face layout. Wii and N64 assign those slots to different controls;
+// leave their physical mapping untouched until a mode-specific editor exists.
+static bool _mapper_face_automation_supported(core_reportformat_t format)
+{
+    _Static_assert(SWITCH_CODE_A == 0 && SWITCH_CODE_Y == 3 &&
+                   GAMECUBE_CODE_A == 0 && GAMECUBE_CODE_Y == 3 &&
+                   SNES_CODE_A == 0 && SNES_CODE_Y == 3 &&
+                   XINPUT_CODE_A == 0 && XINPUT_CODE_Y == 3 &&
+                   SINPUT_CODE_SOUTH == 0 && SINPUT_CODE_NORTH == 3,
+                   "face automation output layout changed");
+    switch (format) {
+        case CORE_REPORTFORMAT_SWPRO:
+        case CORE_REPORTFORMAT_GAMECUBE:
+        case CORE_REPORTFORMAT_SLIPPI:
+        case CORE_REPORTFORMAT_SNES:
+        case CORE_REPORTFORMAT_XINPUT:
+        case CORE_REPORTFORMAT_SINPUT:
+            return true;
+        default:
+            return false;
+    }
 }
 #endif
 
@@ -1472,18 +1497,19 @@ mapper_input_s mapper_get_input()
 #if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
     (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
     mapper_input_s output = _mapper_operation(&_standard_op);
+    const bool automation_allowed =
+        _mapper_face_automation_supported(core_current_reportformat()) &&
+        transport_current_connection() == TP_CONNSTAT_CONNECTED &&
+        !_mapper_manufacturer_macro_active(&hovers);
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     turbo_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
-                        transport_current_connection() == TP_CONNSTAT_CONNECTED,
-                        sys_hal_now_us(), &output);
+                        automation_allowed, sys_hal_now_us(), &output);
 #endif
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
     // Sequence outputs are applied after turbo so synthetic presses cannot
     // inadvertently start or inherit a turbo phase.
     face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
-                                transport_current_connection() == TP_CONNSTAT_CONNECTED &&
-                                !_mapper_manufacturer_macro_active(&hovers),
-                                sys_hal_now_us(), &output);
+                                automation_allowed, sys_hal_now_us(), &output);
 #endif
     return output;
 #else
