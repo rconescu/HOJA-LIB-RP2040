@@ -508,7 +508,9 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
            (data[5] == CONSOLE_WAKE_NONE || data[5] == data[4])) ||
           (op == CONSOLE_HOSTS_CONTROL_PROFILE && (size == 5 || size == 11) &&
            data[4] < PROFILES_COUNT) ||
-          (op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM && size == 10)))
+          (op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM && size == 10) ||
+          (op == CONSOLE_HOSTS_CONTROL_PRIORITY && size == 11 &&
+           data[4] < CONSOLE_HOSTS_MAX)))
     {
         _console_hosts_control_reply(op, index, 1, sink);
         return;
@@ -526,10 +528,14 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
     control.wake = size > 5 ? data[5] : 0;
     control.guarded = (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 12) ||
                       (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 11) ||
-                      op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM;
+                      op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM ||
+                      op == CONSOLE_HOSTS_CONTROL_PRIORITY;
     if (control.guarded)
-        memcpy(control.expected_mac, data + (op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6 :
-                                             op == CONSOLE_HOSTS_CONTROL_PROFILE ? 5 : 4), 6);
+    {
+        const uint8_t mac_offset = op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6u :
+                                   op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM ? 4u : 5u;
+        memcpy(control.expected_mac, data + mac_offset, sizeof(control.expected_mac));
+    }
     control.sink = sink;
     atomic_store_explicit(&control.state, CONTROL_QUEUED, memory_order_release);
 }
@@ -584,6 +590,8 @@ void console_hosts_control_task(void)
     }
     else if (op == CONSOLE_HOSTS_CONTROL_PROFILE)
         db.hosts[index].profile = value;
+    else if (op == CONSOLE_HOSTS_CONTROL_PRIORITY)
+        db.hosts[index].priority = value;
     else if (op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM)
     {
         // Undo an owner classification without forgetting the legitimate bond.

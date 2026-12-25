@@ -124,8 +124,9 @@ bool console_hosts_legacy_wake_allowed(const console_hosts_s *hosts,
                                        const uint8_t active_mac[6], const uint8_t active_key[16]);
 
 // A connected Classic address may be a secondary saved console. Only an
-// exact database MAC and link-key match may prevent it from replacing HHL's
-// legacy host slot. Missing, corrupt or changed bonds use the legacy path.
+// exact database MAC and link-key match identifies a saved secondary host.
+// The separate legacy-pair write policy also blocks unknown background hosts
+// while valid optional storage exists.
 bool console_hosts_is_secondary_bond(const console_hosts_s *hosts,
                                      const uint8_t legacy_mac[6],
                                      const uint8_t connected_mac[6],
@@ -165,6 +166,7 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
 // channel or authenticated BLE configuration session. Command 0xB2 version 1:
 // [id, version, op, index, ...]. SELECT (op 1) is 4 bytes; CONFIRM (op 2)
 // includes type and wake (6 bytes); PROFILE (op 3) includes profile (5 bytes).
+// PRIORITY (op 5) includes priority and expected host MAC (11 bytes).
 // A five-byte reply [id, version, op, status, index] follows the task write.
 // No Classic key is sent. HHL config blocks and their commands are unchanged.
 #define CONSOLE_HOSTS_CONTROL_ID 0xB2u
@@ -173,6 +175,7 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
 #define CONSOLE_HOSTS_CONTROL_CONFIRM 2u
 #define CONSOLE_HOSTS_CONTROL_PROFILE 3u
 #define CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM 4u
+#define CONSOLE_HOSTS_CONTROL_PRIORITY 5u
 void console_hosts_control_command(const uint8_t *data, uint32_t size);
 void console_hosts_control_task(void);
 void console_hosts_control_fail_pending(void);
