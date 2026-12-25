@@ -112,6 +112,11 @@ static bool _profiles_upgrade_global = false;
 static uint8_t _profiles_upgrade_mask = 0;
 static profiles_request_s _profiles_request;
 
+uint8_t profiles_active_index(void)
+{
+    return _profiles_active;
+}
+
 // --- Records ---
 
 static const profile_s *_profiles_stored(uint8_t profile)

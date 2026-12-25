@@ -42,6 +42,9 @@ typedef enum
 // record and the active profile, or (the first boot with profiles) makes those from it
 void profiles_init(void);
 
+// The current settings profile, for optional per-profile features.
+uint8_t profiles_active_index(void);
+
 // settings_commit_blocks: true when the profiles store took the save (the global record and the
 // active profile are written from the task)
 bool profiles_save(void);

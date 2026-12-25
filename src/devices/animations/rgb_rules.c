@@ -1,0 +1,148 @@
+#include "devices/animations/rgb_rules.h"
+
+#include <string.h>
+
+#include "hal/record_hal.h"
+#include "utilities/profiles.h"
+
+#define RGB_RULES_MAGIC 0x4c555252u // RRUL, little endian
+#define RGB_RULES_VERSION 1u
+#define RGB_RULES_GROUP_LIMIT 32u // RGB_MAX_GROUPS in driver_define_helper.h
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t count;
+    uint8_t reserved;
+    rgb_rule_s rules[RGB_RULES_MAX];
+} rgb_rules_record_s;
+
+_Static_assert(sizeof(rgb_rule_s) == 16u, "RGB rule format changed");
+_Static_assert(sizeof(rgb_rules_record_s) == 200u, "RGB rule record format changed");
+_Static_assert(sizeof(rgb_rules_record_s) <= RECORD_HAL_PAYLOAD_MAX_LEN,
+               "RGB rule record does not fit");
+_Static_assert(RECORD_HAL_ID_RGB_RULES == 8u && RECORD_HAL_ID_RADIO == 7u &&
+               RECORD_HAL_ID_NS2_PAIRING == 6u && RECORD_HAL_ID_CONSOLE_HOSTS == 5u,
+               "legacy record IDs changed");
+_Static_assert(PROFILES_COUNT <= 8u, "profile mask is too small");
+
+static rgb_rules_s active_rules;
+static uint32_t extra_context;
+
+static bool valid(const rgb_rules_s *rules)
+{
+    if (!rules || rules->count > RGB_RULES_MAX)
+        return false;
+    for (uint8_t i = 0; i < rules->count; ++i) {
+        const rgb_rule_s *rule = &rules->rules[i];
+        if (((rule->when_all | rule->when_none) & ~RGB_RULE_CONTEXT_ALL) ||
+            (rule->when_all & rule->when_none) || rule->rgb > 0xffffffu ||
+            (rule->group != RGB_RULE_ALL_GROUPS && rule->group >= RGB_RULES_GROUP_LIMIT) ||
+            !rule->profile_mask || (rule->profile_mask & ~((1u << PROFILES_COUNT) - 1u)) ||
+            rule->reserved)
+            return false;
+    }
+    return true;
+}
+
+bool rgb_rules_load(rgb_rules_s *out)
+{
+    if (!out)
+        return false;
+    uint32_t size = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_RGB_RULES, &size);
+    if (!stored || size != sizeof(rgb_rules_record_s))
+        return false;
+    rgb_rules_record_s record;
+    memcpy(&record, stored, sizeof(record));
+    if (record.magic != RGB_RULES_MAGIC || record.version != RGB_RULES_VERSION || record.reserved)
+        return false;
+    rgb_rules_s candidate = {.count = record.count};
+    memcpy(candidate.rules, record.rules, sizeof(candidate.rules));
+    if (!valid(&candidate))
+        return false;
+    *out = candidate;
+    return true;
+}
+
+bool rgb_rules_save(const rgb_rules_s *rules)
+{
+    if (!valid(rules))
+        return false;
+    rgb_rules_record_s record = {
+        .magic = RGB_RULES_MAGIC,
+        .version = RGB_RULES_VERSION,
+        .count = rules->count,
+    };
+    memcpy(record.rules, rules->rules, rules->count * sizeof(rgb_rule_s));
+    uint32_t size = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_RGB_RULES, &size);
+    if (stored && size == sizeof(record) && memcmp(stored, &record, size) == 0) {
+        active_rules = *rules;
+        return true;
+    }
+    const record_hal_part_s part = {.data = &record, .len = sizeof(record)};
+    if (!record_hal_write(RECORD_HAL_ID_RGB_RULES, &part, 1))
+        return false;
+    active_rules = *rules;
+    return true;
+}
+
+void rgb_rules_init(void)
+{
+    rgb_rules_s loaded;
+    if (rgb_rules_load(&loaded))
+        active_rules = loaded;
+    else
+        memset(&active_rules, 0, sizeof(active_rules));
+    extra_context = 0;
+}
+
+static bool pick_valid(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
+                       uint8_t group, uint32_t *rgb)
+{
+    int best = -1;
+    for (uint8_t i = 0; i < rules->count; ++i) {
+        const rgb_rule_s *rule = &rules->rules[i];
+        if (!(rule->profile_mask & (1u << profile)) ||
+            (rule->group != RGB_RULE_ALL_GROUPS && rule->group != group) ||
+            (context & rule->when_all) != rule->when_all || (context & rule->when_none))
+            continue;
+        if (best < 0 || rule->priority > rules->rules[best].priority)
+            best = i;
+    }
+    if (best < 0)
+        return false;
+    *rgb = rules->rules[best].rgb;
+    return true;
+}
+
+bool rgb_rules_pick(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
+                    uint8_t group, uint32_t *rgb)
+{
+    if (!valid(rules) || !rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
+        return false;
+    return pick_valid(rules, context, profile, group, rgb);
+}
+
+bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, uint32_t *rgb)
+{
+    if (!active_rules.count || !rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
+        return false;
+    return pick_valid(&active_rules, context | extra_context, profile, group, rgb);
+}
+
+bool rgb_rules_any_active(void)
+{
+    return active_rules.count != 0;
+}
+
+void rgb_rules_set_context(uint32_t bits)
+{
+    extra_context = bits & RGB_RULE_CONTEXT_ALL;
+}
+
+uint32_t rgb_rules_get_context(void)
+{
+    return extra_context;
+}

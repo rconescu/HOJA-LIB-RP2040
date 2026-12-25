@@ -16,6 +16,14 @@
 
 #include "utilities/settings.h"
 
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+#include "devices/animations/rgb_rules.h"
+#include "devices/battery.h"
+#include "devices/fuelgauge.h"
+#include "utilities/boot.h"
+#include "utilities/profiles.h"
+#endif
+
 // Primary animation modes
 #include "devices/animations/anm_none.h"
 #include "devices/animations/anm_authentic.h"
@@ -466,6 +474,63 @@ static bool _anm_auto_hold(void)
     return true;
 }
 
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+static uint32_t _anm_rules_context(void)
+{
+    uint32_t context = 0;
+    if (transport_current_connection() == TP_CONNSTAT_CONNECTED)
+        context |= RGB_RULE_CONTEXT_CONNECTED;
+    const boot_info_s *boot = boot_get_info();
+    if (boot && boot->transport == GAMEPAD_TRANSPORT_BLUETOOTH)
+        context |= RGB_RULE_CONTEXT_BLUETOOTH;
+    battery_status_s battery = {0};
+    battery_get_status(&battery); // Cached snapshot; no PMIC I2C on the RGB task.
+    if (battery.connected && battery.charging)
+        context |= RGB_RULE_CONTEXT_CHARGING;
+    if (battery.plugged)
+        context |= RGB_RULE_CONTEXT_EXTERNAL_POWER;
+    fuelgauge_status_s gauge = {0};
+    fuelgauge_get_status(&gauge); // Cached snapshot; no ADC read on the RGB task.
+    if (gauge.connected && gauge.percent <= 20)
+        context |= RGB_RULE_CONTEXT_BATTERY_LOW;
+    return context;
+}
+
+static void _anm_rules_apply(rgb_s *output)
+{
+    if (!rgb_rules_any_active())
+        return;
+    const hoja_rgb_cfg_s *layout = &hoja_config_get()->rgb;
+    bool protected_led[RGB_DRIVER_LED_COUNT] = {0};
+    const int8_t status_groups[] = {layout->player_group_index, layout->notification_group_index};
+    for (unsigned status = 0; status < 2; ++status) {
+        int8_t group = status_groups[status];
+        if (group < 0 || group >= rgb_group_count)
+            continue;
+        for (unsigned led = 0; led < RGB_MAX_LEDS_PER_GROUP; ++led) {
+            int8_t index = rgb_led_groups[group][led];
+            if (index >= 0 && index < RGB_DRIVER_LED_COUNT)
+                protected_led[index] = true;
+        }
+    }
+    const uint32_t context = _anm_rules_context();
+    const uint8_t profile = profiles_active_index();
+    for (uint8_t group = 0; group < rgb_group_count; ++group) {
+        uint32_t color;
+        if (!rgb_rules_active_color(context, profile, group, &color))
+            continue;
+        for (unsigned led = 0; led < RGB_MAX_LEDS_PER_GROUP; ++led) {
+            int8_t index = rgb_led_groups[group][led];
+            if (index >= 0 && index < RGB_DRIVER_LED_COUNT && !protected_led[index]) {
+                output[index].r = (uint8_t)(color >> 16);
+                output[index].g = (uint8_t)(color >> 8);
+                output[index].b = (uint8_t)color;
+            }
+        }
+    }
+}
+#endif
+
 // Call this once per frame
 void anm_handler_tick()
 {
@@ -487,6 +552,12 @@ void anm_handler_tick()
 
     if(!_rgb_shutting_down)
     {
+        #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+        // User rules change only the background. Auto, idle, shutdown and manufacturer status
+        // indications retain their own animations and higher visual priority.
+        if (!_anm_idle_active && !hold)
+            _anm_rules_apply(_current_ani_leds);
+        #endif
         // While Auto holds, the hold plays the connecting animation itself (they share its state)
         if(!_anm_idle_active && !hold)
             _player_connection_manager(_current_ani_leds);

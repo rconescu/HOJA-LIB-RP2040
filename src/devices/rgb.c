@@ -17,6 +17,9 @@
 #include "devices/animations/anm_handler.h"
 #include "devices/animations/anm_utility.h"
 #include "devices/animations/anm_authentic.h"
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+#include "devices/animations/rgb_rules.h"
+#endif
 
 #if defined(HOJA_RGB_DRIVER) && (HOJA_RGB_DRIVER > 0)
 // Group LED membership + group count are loaded from hoja_config_s.rgb at init.
@@ -157,6 +160,14 @@ void rgb_init(int mode, int brightness)
 {
     idle_manager_heartbeat();
     #if defined(HOJA_RGB_DRIVER) && (HOJA_RGB_DRIVER > 0)
+    #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    static bool rules_loaded = false;
+    if (!rules_loaded)
+    {
+        rgb_rules_init();
+        rules_loaded = true;
+    }
+    #endif
     // Load the board's group layout from the config. Disabled slots (empty name)
     // are skipped; count is inferred from the highest enabled index.
     const hoja_rgb_cfg_s *rgb_cfg = &hoja_config_get()->rgb;
