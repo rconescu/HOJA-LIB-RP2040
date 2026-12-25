@@ -10,7 +10,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+#define RECORD_HAL_IDS            10u
+#else
 #define RECORD_HAL_IDS             9u
+#endif
 // ID 0 stores global settings, 1-4 profiles, and ID 7 a Bluetooth stack's own keys
 // on boards that keep them here (hal/nrf52/ble/floss_port.c).
 // Pin legacy IDs explicitly: changing RECORD_HAL_IDS must never move saved pairing keys.
@@ -18,6 +22,7 @@
 #define RECORD_HAL_ID_NS2_PAIRING   6u // Isolated native bench bond on R4K
 #define RECORD_HAL_ID_RADIO         7u // FLOSS radio storage
 #define RECORD_HAL_ID_RGB_RULES     8u // Versioned optional lighting rules
+#define RECORD_HAL_ID_TURBO         9u // GCU opt-in automation; absent on other boards
 #define RECORD_HAL_SECTOR_LEN      4096u // One record per flash sector
 #define RECORD_HAL_HEADER_LEN      20u
 #define RECORD_HAL_PAYLOAD_MAX_LEN (RECORD_HAL_SECTOR_LEN - RECORD_HAL_HEADER_LEN)

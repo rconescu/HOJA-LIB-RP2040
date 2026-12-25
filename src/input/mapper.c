@@ -24,6 +24,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hal/sys_hal.h"
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+#include "input/turbo_runtime.h"
+#include "transport/transport.h"
+#include "utilities/profiles.h"
+#endif
 
 static void _set_raw_output_profile(core_reportformat_t format);
 
@@ -1160,6 +1165,9 @@ void mapper_config_command(mapper_cmd_t cmd, webreport_cmd_confirm_t cb)
 
 void mapper_init()
 {
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+    turbo_runtime_init();
+#endif
     _mapper_refresh_default_codes();
 
     const core_reportformat_t report_format = core_current_reportformat();
@@ -1428,6 +1436,13 @@ mapper_input_s mapper_get_input()
     _all_inputs.inputs[INPUT_CODE_RY_UP] = joysticks.ry > 0 ? joysticks.ry : 0;
     _all_inputs.inputs[INPUT_CODE_RY_DOWN] = joysticks.ry < 0 ? -joysticks.ry : 0;
 
-    // Return output pointer
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+    mapper_input_s output = _mapper_operation(&_standard_op);
+    turbo_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
+                        transport_current_connection() == TP_CONNSTAT_CONNECTED,
+                        sys_hal_now_us(), &output);
+    return output;
+#else
     return _mapper_operation(&_standard_op);
+#endif
 }

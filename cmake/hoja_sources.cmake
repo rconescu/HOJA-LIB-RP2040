@@ -49,6 +49,12 @@ set(HOJA_COMMON_SOURCES
   ${TRANSPORTS_C}
 )
 
+if(HOJA_GCU_R4K_TURBO)
+  list(APPEND HOJA_COMMON_SOURCES
+    ${HOJA_LIB_ROOT}/src/input/turbo.c
+    ${HOJA_LIB_ROOT}/src/input/turbo_runtime.c)
+endif()
+
 if(HOJA_NS2_BLE_PROBE OR HOJA_NS2_USB_ENROLL)
   list(APPEND HOJA_COMMON_SOURCES ${HOJA_LIB_ROOT}/src/utilities/ns2_pairing_store.c)
 endif()

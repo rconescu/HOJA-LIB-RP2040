@@ -1,0 +1,128 @@
+#include "input/turbo_runtime.h"
+
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+
+#include <stdatomic.h>
+#include <string.h>
+
+#include "hal/record_hal.h"
+
+#define TURBO_RECORD_MAGIC 0x42525554u // TURB, little endian
+#define TURBO_RECORD_VERSION 1u
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    turbo_profile_s profiles[TURBO_PROFILE_COUNT];
+} turbo_record_s;
+
+_Static_assert(sizeof(turbo_profile_s) == 4u, "turbo profile format changed");
+_Static_assert(sizeof(turbo_record_s) == 24u, "turbo record format changed");
+_Static_assert(RECORD_HAL_ID_TURBO == 9u && RECORD_HAL_IDS == 10u,
+               "turbo record id or count changed");
+
+static atomic_uint_fast32_t active[TURBO_PROFILE_COUNT];
+static atomic_uint_fast32_t generation;
+// Gameplay and a diagnostic transport may run on different RP2040 cores.
+// Each core owns its phase state; neither ever mutates the other's state.
+static turbo_state_s states[2];
+static uint32_t seen_generation[2];
+
+static uint32_t pack(const turbo_profile_s *profile)
+{
+    return (uint32_t)profile->face_mask | ((uint32_t)profile->duty_percent << 8) |
+           ((uint32_t)profile->period_ms << 16);
+}
+
+static turbo_profile_s unpack(uint32_t value)
+{
+    return (turbo_profile_s){.face_mask = (uint8_t)value,
+                             .duty_percent = (uint8_t)(value >> 8),
+                             .period_ms = (uint16_t)(value >> 16)};
+}
+
+static bool valid(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
+{
+    if (!profiles)
+        return false;
+    for (uint8_t i = 0; i < TURBO_PROFILE_COUNT; ++i)
+        if (!turbo_profile_valid(&profiles[i], i))
+            return false;
+    return true;
+}
+
+static void publish(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
+{
+    // Odd generation means an update is in progress. The input path reads at
+    // most one profile and falls back to raw input on a concurrent update.
+    atomic_fetch_add_explicit(&generation, 1, memory_order_acq_rel);
+    for (uint8_t i = 0; i < TURBO_PROFILE_COUNT; ++i)
+        atomic_store_explicit(&active[i], pack(&profiles[i]), memory_order_relaxed);
+    atomic_fetch_add_explicit(&generation, 1, memory_order_release);
+}
+
+void turbo_runtime_init(void)
+{
+    turbo_profile_s profiles[TURBO_PROFILE_COUNT] = {0};
+    uint32_t len = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_TURBO, &len);
+    if (stored && len == sizeof(turbo_record_s))
+    {
+        turbo_record_s record;
+        memcpy(&record, stored, sizeof(record));
+        if (record.magic == TURBO_RECORD_MAGIC && record.version == TURBO_RECORD_VERSION &&
+            record.reserved == 0 && valid(record.profiles))
+            memcpy(profiles, record.profiles, sizeof(profiles));
+    }
+    publish(profiles);
+}
+
+bool turbo_runtime_save(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
+{
+    if (!valid(profiles))
+        return false;
+    turbo_record_s record = {.magic = TURBO_RECORD_MAGIC, .version = TURBO_RECORD_VERSION};
+    memcpy(record.profiles, profiles, sizeof(record.profiles));
+    uint32_t len = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_TURBO, &len);
+    if (!stored || len != sizeof(record) || memcmp(stored, &record, sizeof(record)) != 0)
+    {
+        const record_hal_part_s part = {.data = &record, .len = sizeof(record)};
+        if (!record_hal_write(RECORD_HAL_ID_TURBO, &part, 1))
+            return false;
+    }
+    publish(profiles);
+    return true;
+}
+
+void turbo_runtime_apply(uint8_t core, uint8_t profile, bool connected, uint64_t now_us,
+                         mapper_input_s *mapped)
+{
+    if (!mapped || core >= 2)
+        return;
+    turbo_state_s *state = &states[core];
+    const uint32_t current = atomic_load_explicit(&generation, memory_order_acquire);
+    if (current & 1u)
+    {
+        turbo_reset(state);
+        return;
+    }
+    uint32_t packed = 0;
+    if (profile < TURBO_PROFILE_COUNT)
+        packed = (uint32_t)atomic_load_explicit(&active[profile], memory_order_relaxed);
+    if (atomic_load_explicit(&generation, memory_order_acquire) != current)
+    {
+        turbo_reset(state);
+        return;
+    }
+    if (seen_generation[core] != current)
+    {
+        turbo_reset(state);
+        seen_generation[core] = current;
+    }
+    turbo_profile_s config = unpack(packed);
+    turbo_apply(state, &config, profile, connected, now_us, mapped);
+}
+
+#endif
