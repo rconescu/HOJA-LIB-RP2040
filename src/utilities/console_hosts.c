@@ -463,7 +463,8 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
           (op == CONSOLE_HOSTS_CONTROL_CONFIRM && (size == 6 || size == 12) &&
            (data[4] == CONSOLE_TYPE_SWITCH_1 || data[4] == CONSOLE_TYPE_SWITCH_2) &&
            (data[5] == CONSOLE_WAKE_NONE || data[5] == data[4])) ||
-          (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 5 && data[4] < PROFILES_COUNT) ||
+          (op == CONSOLE_HOSTS_CONTROL_PROFILE && (size == 5 || size == 11) &&
+           data[4] < PROFILES_COUNT) ||
           (op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM && size == 10)))
     {
         _console_hosts_control_reply(op, index, 1, sink);
@@ -481,9 +482,11 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
     control.value = size > 4 ? data[4] : 0;
     control.wake = size > 5 ? data[5] : 0;
     control.guarded = (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 12) ||
+                      (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 11) ||
                       op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM;
     if (control.guarded)
-        memcpy(control.expected_mac, data + (op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6 : 4), 6);
+        memcpy(control.expected_mac, data + (op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6 :
+                                             op == CONSOLE_HOSTS_CONTROL_PROFILE ? 5 : 4), 6);
     control.sink = sink;
     atomic_store_explicit(&control.state, CONTROL_QUEUED, memory_order_release);
 }
