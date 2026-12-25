@@ -31,6 +31,7 @@ static rgb_rules_s active_rules;
 static uint32_t extra_context;
 static atomic_bool pairing_active;
 static atomic_bool update_active;
+static atomic_uint_fast32_t console_context;
 
 static bool valid(const rgb_rules_s *rules)
 {
@@ -101,6 +102,7 @@ void rgb_rules_init(void)
     extra_context = 0;
     atomic_store_explicit(&pairing_active, false, memory_order_relaxed);
     atomic_store_explicit(&update_active, false, memory_order_relaxed);
+    atomic_store_explicit(&console_context, 0, memory_order_relaxed);
 }
 
 static bool pick_valid(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
@@ -138,6 +140,7 @@ bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, ui
         context |= RGB_RULE_CONTEXT_PAIRING;
     if (atomic_load_explicit(&update_active, memory_order_relaxed))
         context |= RGB_RULE_CONTEXT_UPDATE;
+    context |= (uint32_t)atomic_load_explicit(&console_context, memory_order_relaxed);
     return pick_valid(&active_rules, context | extra_context, profile, group, rgb);
 }
 
@@ -164,4 +167,14 @@ void rgb_rules_set_pairing_active(bool active)
 void rgb_rules_set_update_active(bool active)
 {
     atomic_store_explicit(&update_active, active, memory_order_relaxed);
+}
+
+void rgb_rules_set_console_type(console_type_t type)
+{
+    uint32_t context = 0;
+    if (type == CONSOLE_TYPE_SWITCH_1)
+        context = RGB_RULE_CONTEXT_SWITCH_1;
+    else if (type == CONSOLE_TYPE_SWITCH_2)
+        context = RGB_RULE_CONTEXT_SWITCH_2;
+    atomic_store_explicit(&console_context, context, memory_order_relaxed);
 }

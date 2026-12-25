@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "utilities/console_hosts.h"
 
 #define RGB_RULES_MAX 12u
 #define RGB_RULE_ALL_GROUPS 0xffu
@@ -56,5 +57,8 @@ uint32_t rgb_rules_get_context(void);
 // This volatile event does not write the saved rule record.
 void rgb_rules_set_pairing_active(bool active);
 void rgb_rules_set_update_active(bool active);
+// From the Bluetooth session callback. Unknown/unconfirmed identities clear
+// both console bits; this never infers type from an address prefix.
+void rgb_rules_set_console_type(console_type_t type);
 
 #endif

@@ -304,6 +304,27 @@ bool console_hosts_is_secondary_bond(const console_hosts_s *hosts,
     return index >= 0 && memcmp(hosts->hosts[index].link_key, connected_key, 16) == 0;
 }
 
+console_type_t console_hosts_confirmed_type_for_bond(const console_hosts_s *hosts,
+                                                      const uint8_t legacy_mac[6],
+                                                      const uint8_t legacy_key[16],
+                                                      const uint8_t connected_mac[6],
+                                                      const uint8_t connected_key[16])
+{
+    if (!_console_hosts_valid(hosts) || !connected_mac || !connected_key)
+        return CONSOLE_TYPE_UNKNOWN;
+    int index = _console_hosts_find(hosts, connected_mac);
+    if (index < 0)
+        return CONSOLE_TYPE_UNKNOWN;
+    const console_host_s *host = &hosts->hosts[index];
+    if (host->confirmation == CONSOLE_CONFIRM_NONE ||
+        memcmp(host->link_key, connected_key, sizeof(host->link_key)) != 0)
+        return CONSOLE_TYPE_UNKNOWN;
+    if (legacy_mac && memcmp(legacy_mac, connected_mac, 6) == 0 &&
+        (!legacy_key || memcmp(legacy_key, connected_key, sizeof(host->link_key)) != 0))
+        return CONSOLE_TYPE_UNKNOWN;
+    return (console_type_t)host->console_type;
+}
+
 bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN])
 {
     if (!out)

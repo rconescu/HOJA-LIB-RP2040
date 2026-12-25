@@ -40,7 +40,8 @@
 #include "devices/rgb.h"
 #if (defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC) || \
     (defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD) || \
-    (defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL)
+    (defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL) || \
+    (defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES)
 #include "utilities/console_hosts.h"
 #endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
@@ -620,6 +621,9 @@ static void _bt_hal_wii_iac_handler(floss_timer_t *t, void *arg)
 
 static void _bt_hal_shutdown(void)
 {
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    rgb_rules_set_console_type(CONSOLE_TYPE_UNKNOWN);
+#endif
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
     _bt_hal_host_auto_stop();
 #endif
@@ -1711,6 +1715,26 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
         }
     }
 #endif
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    // Only an exact saved Classic bond with explicit owner/USB/protocol
+    // confirmation can color a console-specific rule. The legacy HHL slot
+    // alone does not reveal which Switch generation answered.
+    console_type_t confirmed_type = CONSOLE_TYPE_UNKNOWN;
+    if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+        console_hosts_s known;
+        const floss_bond_t *bond = floss_gap_bond_find(host);
+        if (bond && console_hosts_load(&known))
+        {
+            uint8_t key[16];
+            _bt_hal_reverse_bytes(bond->key.key, key, sizeof(key));
+            confirmed_type = console_hosts_confirmed_type_for_bond(
+                &known, gamepad_config->host_mac_switch, switchpair_config->link_key, mac, key);
+            memset(key, 0, sizeof(key));
+        }
+    }
+    rgb_rules_set_console_type(confirmed_type);
+#endif
     if (!secondary && memcmp(mac, addr_location, 6))
     {
         // New address, save
@@ -1743,6 +1767,9 @@ static void _bt_hal_session_closed(void)
         return;
 
     _connected = false;
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    rgb_rules_set_console_type(CONSOLE_TYPE_UNKNOWN);
+#endif
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
     (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     _switch_suspend_pending = false;
@@ -3047,6 +3074,9 @@ static void _bt_hal_timers_init(void)
 static bool _bt_hal_stack_start(const uint8_t *mac)
 {
     BOOT_TIMELINE(TL_STACK, 0);
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    rgb_rules_set_console_type(CONSOLE_TYPE_UNKNOWN);
+#endif
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
     _bt_hal_host_auto_stop();
     _host_page_timer_ready = false;

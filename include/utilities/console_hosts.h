@@ -105,6 +105,15 @@ bool console_hosts_is_secondary_bond(const console_hosts_s *hosts,
                                      const uint8_t connected_mac[6],
                                      const uint8_t connected_key[16]);
 
+// Exact saved address/key plus explicit confirmation is required before a
+// connected host may be described as Switch 1 or Switch 2. A changed HHL key
+// for the same address invalidates stale database identity.
+console_type_t console_hosts_confirmed_type_for_bond(const console_hosts_s *hosts,
+                                                      const uint8_t legacy_mac[6],
+                                                      const uint8_t legacy_key[16],
+                                                      const uint8_t connected_mac[6],
+                                                      const uint8_t connected_key[16]);
+
 // Read-only version 1 configuration reply. Request: [0xB1, 1, index], where
 // index 0xFF requests only the header. Reply is 17 bytes, zero padded:
 // [id, version, status, count, selected, index, MAC(6), type, wake, profile,
