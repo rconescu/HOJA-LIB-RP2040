@@ -63,6 +63,11 @@ if(HOJA_GCU_R4K_FACE_SEQUENCE)
     ${HOJA_LIB_ROOT}/src/input/face_sequence_config.c)
 endif()
 
+if(HOJA_GCU_R4K_TURBO OR HOJA_GCU_R4K_FACE_SEQUENCE)
+  list(APPEND HOJA_COMMON_SOURCES
+    ${HOJA_LIB_ROOT}/src/input/face_automation_policy.c)
+endif()
+
 if(HOJA_GCU_R4K_RGB_RULES)
   list(APPEND HOJA_COMMON_SOURCES
     ${HOJA_LIB_ROOT}/src/devices/animations/rgb_rules_config.c)

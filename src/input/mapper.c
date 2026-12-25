@@ -32,6 +32,7 @@
 #endif
 #if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
     (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
+#include "input/face_automation_policy.h"
 #include "transport/transport.h"
 #include "utilities/profiles.h"
 #endif
@@ -1438,29 +1439,6 @@ static bool _mapper_manufacturer_macro_active(const mapper_input_s *raw)
            (sync[1] == INPUT_CODE_UNUSED || _mapper_physical_code_down(raw, sync[1]));
 }
 
-// Optional automation addresses the first four mapped output slots as a
-// four-face layout. Wii and N64 assign those slots to different controls;
-// leave their physical mapping untouched until a mode-specific editor exists.
-static bool _mapper_face_automation_supported(core_reportformat_t format)
-{
-    _Static_assert(SWITCH_CODE_A == 0 && SWITCH_CODE_Y == 3 &&
-                   GAMECUBE_CODE_A == 0 && GAMECUBE_CODE_Y == 3 &&
-                   SNES_CODE_A == 0 && SNES_CODE_Y == 3 &&
-                   XINPUT_CODE_A == 0 && XINPUT_CODE_Y == 3 &&
-                   SINPUT_CODE_SOUTH == 0 && SINPUT_CODE_NORTH == 3,
-                   "face automation output layout changed");
-    switch (format) {
-        case CORE_REPORTFORMAT_SWPRO:
-        case CORE_REPORTFORMAT_GAMECUBE:
-        case CORE_REPORTFORMAT_SLIPPI:
-        case CORE_REPORTFORMAT_SNES:
-        case CORE_REPORTFORMAT_XINPUT:
-        case CORE_REPORTFORMAT_SINPUT:
-            return true;
-        default:
-            return false;
-    }
-}
 #endif
 
 mapper_input_s mapper_get_input()
@@ -1498,7 +1476,7 @@ mapper_input_s mapper_get_input()
     (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
     mapper_input_s output = _mapper_operation(&_standard_op);
     const bool automation_allowed =
-        _mapper_face_automation_supported(core_current_reportformat()) &&
+        face_automation_supported(core_current_reportformat()) &&
         transport_current_connection() == TP_CONNSTAT_CONNECTED &&
         !_mapper_manufacturer_macro_active(&hovers);
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
