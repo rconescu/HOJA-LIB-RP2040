@@ -81,7 +81,7 @@ void _core_slippi_report_tunnel_cb(const uint8_t *data, uint16_t len)
     switch(report_id)
     {
         // Rumble Event
-        case 0x11:
+        case 0x11: {
         uint8_t strength = (data[1] & 0x1) ? 255 : 0;
         uint8_t brake = 0;
 
@@ -94,6 +94,7 @@ void _core_slippi_report_tunnel_cb(const uint8_t *data, uint16_t len)
 
         transport_evt_cb(rumble);
         break;
+        }
 
         // Init adapter 
         case 0x013:
