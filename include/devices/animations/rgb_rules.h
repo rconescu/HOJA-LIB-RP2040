@@ -48,6 +48,10 @@ bool rgb_rules_pick(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
                     uint8_t group, uint32_t *rgb);
 bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, uint32_t *rgb);
 bool rgb_rules_any_active(void);
+// Capture one consistent rule table and volatile context per RGB frame. A
+// concurrent publication makes the frame use its ordinary manufacturer mode.
+bool rgb_rules_snapshot(rgb_rules_s *out);
+uint32_t rgb_rules_live_context(uint32_t base);
 
 // Additional states are supplied from a single task core. Reserved states remain off until
 // a producer supplies confirmed console identity or an explicit pairing/update/fault event.

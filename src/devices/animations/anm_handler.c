@@ -498,7 +498,8 @@ static uint32_t _anm_rules_context(void)
 
 static void _anm_rules_apply(rgb_s *output)
 {
-    if (!rgb_rules_any_active())
+    rgb_rules_s rules;
+    if (!rgb_rules_snapshot(&rules))
         return;
     const hoja_rgb_cfg_s *layout = &hoja_config_get()->rgb;
     bool protected_led[RGB_DRIVER_LED_COUNT] = {0};
@@ -513,11 +514,11 @@ static void _anm_rules_apply(rgb_s *output)
                 protected_led[index] = true;
         }
     }
-    const uint32_t context = _anm_rules_context();
+    const uint32_t context = rgb_rules_live_context(_anm_rules_context());
     const uint8_t profile = profiles_active_index();
     for (uint8_t group = 0; group < rgb_group_count; ++group) {
         uint32_t color;
-        if (!rgb_rules_active_color(context, profile, group, &color))
+        if (!rgb_rules_pick(&rules, context, profile, group, &color))
             continue;
         for (unsigned led = 0; led < RGB_MAX_LEDS_PER_GROUP; ++led) {
             int8_t index = rgb_led_groups[group][led];

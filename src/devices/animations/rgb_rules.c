@@ -155,16 +155,32 @@ bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, ui
         atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
         return false;
     }
-    if (atomic_load_explicit(&pairing_active, memory_order_relaxed))
-        context |= RGB_RULE_CONTEXT_PAIRING;
-    if (atomic_load_explicit(&update_active, memory_order_relaxed))
-        context |= RGB_RULE_CONTEXT_UPDATE;
-    if (atomic_load_explicit(&fault_active, memory_order_relaxed))
-        context |= RGB_RULE_CONTEXT_FAULT;
-    context |= (uint32_t)atomic_load_explicit(&console_context, memory_order_relaxed);
-    bool picked = pick_valid(&active_rules, context | extra_context, profile, group, rgb);
+    bool picked = pick_valid(&active_rules, rgb_rules_live_context(context), profile, group, rgb);
     atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
     return picked;
+}
+
+bool rgb_rules_snapshot(rgb_rules_s *out)
+{
+    if (!out || atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire))
+        return false;
+    bool present = active_rules.count != 0;
+    if (present)
+        *out = active_rules;
+    atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
+    return present;
+}
+
+uint32_t rgb_rules_live_context(uint32_t base)
+{
+    if (atomic_load_explicit(&pairing_active, memory_order_relaxed))
+        base |= RGB_RULE_CONTEXT_PAIRING;
+    if (atomic_load_explicit(&update_active, memory_order_relaxed))
+        base |= RGB_RULE_CONTEXT_UPDATE;
+    if (atomic_load_explicit(&fault_active, memory_order_relaxed))
+        base |= RGB_RULE_CONTEXT_FAULT;
+    base |= (uint32_t)atomic_load_explicit(&console_context, memory_order_relaxed);
+    return base | extra_context;
 }
 
 bool rgb_rules_any_active(void)
