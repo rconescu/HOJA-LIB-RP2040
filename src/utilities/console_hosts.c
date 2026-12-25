@@ -326,6 +326,19 @@ bool console_hosts_match_connected(const console_hosts_s *hosts,
     return found;
 }
 
+bool console_hosts_legacy_pair_write_allowed(const console_hosts_s *hosts,
+                                             const uint8_t legacy_mac[6],
+                                             const uint8_t candidate_mac[6],
+                                             bool explicit_pairing)
+{
+    if (!candidate_mac || !_console_hosts_valid_bytes(candidate_mac, 6))
+        return false;
+    if (explicit_pairing || !_console_hosts_valid(hosts) || !legacy_mac ||
+        !_console_hosts_valid_bytes(legacy_mac, 6))
+        return true;
+    return memcmp(legacy_mac, candidate_mac, 6) == 0;
+}
+
 bool console_hosts_legacy_wake_allowed(const console_hosts_s *hosts,
                                        const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
                                        const uint8_t active_mac[6], const uint8_t active_key[16])

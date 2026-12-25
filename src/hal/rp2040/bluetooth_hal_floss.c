@@ -1827,9 +1827,22 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
 #endif
     if (!secondary && memcmp(mac, addr_location, 6))
     {
-        // New address, save
-        memcpy(addr_location, mac, 6);
-        settings_commit_blocks();
+        bool write_allowed = true;
+#if defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD
+        if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+        {
+            console_hosts_s hosts;
+            const console_hosts_s *saved = console_hosts_load(&hosts) ? &hosts : NULL;
+            write_allowed = console_hosts_legacy_pair_write_allowed(
+                saved, addr_location, mac, _pairing_mode);
+        }
+#endif
+        if (write_allowed)
+        {
+            // New address, save
+            memcpy(addr_location, mac, 6);
+            settings_commit_blocks();
+        }
     }
 
     // Paired or reconnected: from now on a dropped link pages this host again
@@ -3026,7 +3039,18 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
                 _bt_hal_addr_to_hoja(&evt->addr, usbpair.host_mac);
                 // Big-endian, so the flash contents and debug logs stay readable
                 _bt_hal_reverse_bytes(bond->key.key, usbpair.link_key, 16);
+#if defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD
+                console_hosts_s hosts;
+                const console_hosts_s *saved = console_hosts_load(&hosts) ? &hosts : NULL;
+                if (!console_hosts_legacy_pair_write_allowed(saved,
+                        gamepad_config->host_mac_switch, usbpair.host_mac, _pairing_mode))
+                {
+                    memset(&usbpair, 0, sizeof(usbpair));
+                    break; // Never replace HHL's pair from another host in the background.
+                }
+#endif
                 ns_api_hook_set_usbpair(usbpair);
+                memset(&usbpair, 0, sizeof(usbpair));
             }
         }
         break;

@@ -107,6 +107,14 @@ bool console_hosts_match_connected(const console_hosts_s *hosts,
                                    const uint8_t connected_mac[6], const uint8_t connected_key[16],
                                    console_host_s *out);
 
+// With a valid optional database and an existing HHL Switch pair, only an
+// explicit pairing session or that same console may replace the legacy pair.
+// Missing/invalid optional storage leaves the manufacturer policy intact.
+bool console_hosts_legacy_pair_write_allowed(const console_hosts_s *hosts,
+                                             const uint8_t legacy_mac[6],
+                                             const uint8_t candidate_mac[6],
+                                             bool explicit_pairing);
+
 // The existing native Switch 2 wake pairing belongs to the manufacturer's
 // active Classic host. Until a separate native pairing can be associated with
 // each saved host, never send that wake while a different host was selected or
