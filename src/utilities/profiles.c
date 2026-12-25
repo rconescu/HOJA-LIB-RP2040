@@ -131,6 +131,7 @@ static profiles_request_s _profiles_request;
 // High bits are a connection epoch, low byte is profile+1 or zero. A single
 // atomic word prevents a disconnect from erasing a newer host's request.
 static atomic_uint _profiles_host_request;
+static atomic_uint _profiles_manual_active;
 #endif
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
 static atomic_bool _profiles_switch_capture_pending;
@@ -151,6 +152,22 @@ static const profile_s *_profiles_stored(uint8_t profile)
     const uint8_t *p = record_hal_find((uint16_t)(PROFILES_RECORD_FIRST + profile), &len);
     return (p && (len == sizeof(profile_s))) ? (const profile_s *)p : NULL;
 }
+
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+static bool _profiles_live_matches_stored(uint8_t profile)
+{
+    const profile_s *stored = _profiles_stored(profile);
+    if (!stored)
+        return false;
+    for (uint8_t i = 0; i < PROFILES_SLICES; ++i)
+    {
+        const profiles_slice_s *slice = &_profiles_slices[i];
+        if (memcmp(slice->live, (const uint8_t *)stored + slice->at, slice->len) != 0)
+            return false;
+    }
+    return true;
+}
+#endif
 
 // A stored profile's slices into the live settings. Running, what reads each block takes it up.
 static void _profiles_load(const profile_s *p, bool running)
@@ -348,7 +365,13 @@ static bool _profiles_request_apply(void)
     if (r->op == PROFILES_OP_SWITCH)
     {
         _profiles_active = r->profile;
-        _profiles_global_dirty = true;
+        if (!r->automatic)
+        {
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+            atomic_store_explicit(&_profiles_manual_active, r->profile, memory_order_release);
+#endif
+            _profiles_global_dirty = true; // Automatic selection is per-host, not a durable manual choice.
+        }
     }
     else
     {
@@ -434,6 +457,9 @@ void profiles_init(void)
         _profiles_active = 0;
         _profiles_global_dirty = true;
     }
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    atomic_store_explicit(&_profiles_manual_active, _profiles_active, memory_order_release);
+#endif
 
     // A profile without a record (the first boot, or a power cut before it was written) starts as a
     // copy of the active one, unnamed
@@ -477,6 +503,14 @@ void profiles_queue_host_profile(uint8_t profile)
                                                      memory_order_release, memory_order_relaxed));
 #else
     (void)profile;
+#endif
+}
+
+void profiles_queue_manual_profile(void)
+{
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    profiles_queue_host_profile((uint8_t)atomic_load_explicit(&_profiles_manual_active,
+                                                               memory_order_acquire));
 #endif
 }
 
@@ -568,6 +602,10 @@ void profiles_task(uint64_t now_us)
                 if (target < PROFILES_COUNT && target != _profiles_active &&
                     _profiles_request_set(PROFILES_OP_SWITCH, target, NULL, 0))
                 {
+                    // An ordinary HHL switch always saves the profile it
+                    // leaves. Avoid that flash write if nothing was edited.
+                    if (_profiles_live_matches_stored(_profiles_active))
+                        _profiles_dirty_mask &= (uint8_t)~(1u << _profiles_active);
                     _profiles_request.waiting = false;
                     _profiles_request.automatic = true;
                     _profiles_request.host_epoch = consumed;

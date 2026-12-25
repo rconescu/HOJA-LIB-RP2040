@@ -1743,6 +1743,9 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
     // A new session supersedes any previous profile request. Only an exact
     // saved and explicitly confirmed Classic bond may associate a profile.
     profiles_cancel_host_profile();
+    // Unknown, changed-key and non-Switch hosts use the durable manual HHL
+    // profile, rather than inheriting the previous console's automation.
+    profiles_queue_manual_profile();
     if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
     {
         console_hosts_s known;
