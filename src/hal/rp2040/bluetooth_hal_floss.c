@@ -38,6 +38,9 @@
 #include "utilities/tasks.h"
 #include "utilities/sysmon.h"
 #include "devices/rgb.h"
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+#include "devices/animations/rgb_rules.h"
+#endif
 
 #include "hal/sys_hal.h"
 #include "transport/transport.h"
@@ -2897,6 +2900,9 @@ static bool _bt_hal_esp32_bridge(void)
 void transport_bt_stop()
 {
     autodetect_pause(false);
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    rgb_rules_set_pairing_active(false);
+#endif
 #if BT_HAL_ESP32
     if (_esp32_legacy)
         esp32_legacy_bt_stop();
@@ -3004,6 +3010,12 @@ static void _bt_hal_task(uint64_t timestamp)
 #endif
 
     floss_poll();
+
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    // Snapshot only after FLOSS callbacks update pairing state. This is a
+    // lock-free flag for the RGB task, with no LED work in the radio path.
+    rgb_rules_set_pairing_active(_pairing_mode);
+#endif
 
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
     (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)

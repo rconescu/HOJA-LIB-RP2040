@@ -1,6 +1,7 @@
 #include "devices/animations/rgb_rules.h"
 
 #include <string.h>
+#include <stdatomic.h>
 
 #include "hal/record_hal.h"
 #include "utilities/profiles.h"
@@ -28,6 +29,7 @@ _Static_assert(PROFILES_COUNT <= 8u, "profile mask is too small");
 
 static rgb_rules_s active_rules;
 static uint32_t extra_context;
+static atomic_bool pairing_active;
 
 static bool valid(const rgb_rules_s *rules)
 {
@@ -96,6 +98,7 @@ void rgb_rules_init(void)
     else
         memset(&active_rules, 0, sizeof(active_rules));
     extra_context = 0;
+    atomic_store_explicit(&pairing_active, false, memory_order_relaxed);
 }
 
 static bool pick_valid(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
@@ -129,6 +132,8 @@ bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, ui
 {
     if (!active_rules.count || !rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
         return false;
+    if (atomic_load_explicit(&pairing_active, memory_order_relaxed))
+        context |= RGB_RULE_CONTEXT_PAIRING;
     return pick_valid(&active_rules, context | extra_context, profile, group, rgb);
 }
 
@@ -145,4 +150,9 @@ void rgb_rules_set_context(uint32_t bits)
 uint32_t rgb_rules_get_context(void)
 {
     return extra_context;
+}
+
+void rgb_rules_set_pairing_active(bool active)
+{
+    atomic_store_explicit(&pairing_active, active, memory_order_relaxed);
 }

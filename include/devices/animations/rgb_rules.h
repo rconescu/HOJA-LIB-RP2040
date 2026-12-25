@@ -52,4 +52,8 @@ bool rgb_rules_any_active(void);
 void rgb_rules_set_context(uint32_t bits);
 uint32_t rgb_rules_get_context(void);
 
+// Pairing is produced by the Bluetooth task and consumed by the RGB task.
+// This volatile event does not write the saved rule record.
+void rgb_rules_set_pairing_active(bool active);
+
 #endif
