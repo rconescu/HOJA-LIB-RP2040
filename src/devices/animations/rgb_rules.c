@@ -28,6 +28,11 @@ _Static_assert(RECORD_HAL_ID_RGB_RULES == 8u && RECORD_HAL_ID_RADIO == 7u &&
 _Static_assert(PROFILES_COUNT <= 8u, "profile mask is too small");
 
 static rgb_rules_s active_rules;
+// Settings can publish rules from the other RP2040 core. An atomic generation
+// around an ordinary struct copy would still be a C data race, so guard the
+// short copy and selection. The RGB reader skips one frame if publication is
+// in progress; it never stalls input or waits for a flash write.
+static atomic_flag active_rules_lock = ATOMIC_FLAG_INIT;
 static uint32_t extra_context;
 static atomic_bool pairing_active;
 static atomic_bool update_active;
@@ -82,23 +87,30 @@ bool rgb_rules_save(const rgb_rules_s *rules)
     uint32_t size = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_RGB_RULES, &size);
     if (stored && size == sizeof(record) && memcmp(stored, &record, size) == 0) {
+        while (atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire)) {}
         active_rules = *rules;
+        atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
         return true;
     }
     const record_hal_part_s part = {.data = &record, .len = sizeof(record)};
     if (!record_hal_write(RECORD_HAL_ID_RGB_RULES, &part, 1))
         return false;
+    while (atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire)) {}
     active_rules = *rules;
+    atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
     return true;
 }
 
 void rgb_rules_init(void)
 {
     rgb_rules_s loaded;
-    if (rgb_rules_load(&loaded))
+    bool found = rgb_rules_load(&loaded);
+    while (atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire)) {}
+    if (found)
         active_rules = loaded;
     else
         memset(&active_rules, 0, sizeof(active_rules));
+    atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
     extra_context = 0;
     atomic_store_explicit(&pairing_active, false, memory_order_relaxed);
     atomic_store_explicit(&update_active, false, memory_order_relaxed);
@@ -134,19 +146,30 @@ bool rgb_rules_pick(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
 
 bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, uint32_t *rgb)
 {
-    if (!active_rules.count || !rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
+    if (!rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT ||
+        atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire))
         return false;
+    if (!active_rules.count) {
+        atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
+        return false;
+    }
     if (atomic_load_explicit(&pairing_active, memory_order_relaxed))
         context |= RGB_RULE_CONTEXT_PAIRING;
     if (atomic_load_explicit(&update_active, memory_order_relaxed))
         context |= RGB_RULE_CONTEXT_UPDATE;
     context |= (uint32_t)atomic_load_explicit(&console_context, memory_order_relaxed);
-    return pick_valid(&active_rules, context | extra_context, profile, group, rgb);
+    bool picked = pick_valid(&active_rules, context | extra_context, profile, group, rgb);
+    atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
+    return picked;
 }
 
 bool rgb_rules_any_active(void)
 {
-    return active_rules.count != 0;
+    if (atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire))
+        return false;
+    bool active = active_rules.count != 0;
+    atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
+    return active;
 }
 
 void rgb_rules_set_context(uint32_t bits)
