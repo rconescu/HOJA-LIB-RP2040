@@ -10,6 +10,9 @@
 #include "input/imu.h"
 #include "usb/webusb.h"
 #include "utilities/settings.h"
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+#include "devices/animations/rgb_rules_config.h"
+#endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/turbo_config.h"
 #endif
@@ -489,6 +492,9 @@ void profiles_task(uint64_t now_us)
     (void)now_us;
     if (!_profiles_ready || (_profiles_tries >= PROFILES_WRITE_TRIES))
     {
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+        rgb_rules_config_fail_pending();
+#endif
 #if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
         console_hosts_control_fail_pending();
 #endif
@@ -556,7 +562,8 @@ void profiles_task(uint64_t now_us)
 #endif
         _profiles_answer(true);
         _profiles_answer_save(true);
-#if (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL) || \
+#if (defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES) || \
+    (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL) || \
     (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO)
         if (step == PROFILES_STEP_IDLE
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
@@ -564,16 +571,20 @@ void profiles_task(uint64_t now_us)
 #endif
         )
         {
+            bool optional_processed = false;
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+            optional_processed = rgb_rules_config_task();
+#endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
-            const bool turbo_processed = turbo_config_task();
+            if (!optional_processed)
+                optional_processed = turbo_config_task();
 #endif
 #if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
             // At most one optional record write per settings tick.
-#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
-            if (!turbo_processed)
-#endif
+            if (!optional_processed)
                 console_hosts_control_task();
 #endif
+            (void)optional_processed;
         }
 #endif
     }

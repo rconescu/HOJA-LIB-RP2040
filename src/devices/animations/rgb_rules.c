@@ -33,7 +33,7 @@ static atomic_bool pairing_active;
 static atomic_bool update_active;
 static atomic_uint_fast32_t console_context;
 
-static bool valid(const rgb_rules_s *rules)
+bool rgb_rules_valid(const rgb_rules_s *rules)
 {
     if (!rules || rules->count > RGB_RULES_MAX)
         return false;
@@ -63,7 +63,7 @@ bool rgb_rules_load(rgb_rules_s *out)
         return false;
     rgb_rules_s candidate = {.count = record.count};
     memcpy(candidate.rules, record.rules, sizeof(candidate.rules));
-    if (!valid(&candidate))
+    if (!rgb_rules_valid(&candidate))
         return false;
     *out = candidate;
     return true;
@@ -71,7 +71,7 @@ bool rgb_rules_load(rgb_rules_s *out)
 
 bool rgb_rules_save(const rgb_rules_s *rules)
 {
-    if (!valid(rules))
+    if (!rgb_rules_valid(rules))
         return false;
     rgb_rules_record_s record = {
         .magic = RGB_RULES_MAGIC,
@@ -127,7 +127,7 @@ static bool pick_valid(const rgb_rules_s *rules, uint32_t context, uint8_t profi
 bool rgb_rules_pick(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
                     uint8_t group, uint32_t *rgb)
 {
-    if (!valid(rules) || !rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
+    if (!rgb_rules_valid(rules) || !rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
         return false;
     return pick_valid(rules, context, profile, group, rgb);
 }

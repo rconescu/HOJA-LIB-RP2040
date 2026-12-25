@@ -56,6 +56,11 @@ if(HOJA_GCU_R4K_TURBO)
     ${HOJA_LIB_ROOT}/src/input/turbo_config.c)
 endif()
 
+if(HOJA_GCU_R4K_RGB_RULES)
+  list(APPEND HOJA_COMMON_SOURCES
+    ${HOJA_LIB_ROOT}/src/devices/animations/rgb_rules_config.c)
+endif()
+
 if(HOJA_NS2_BLE_PROBE OR HOJA_NS2_USB_ENROLL)
   list(APPEND HOJA_COMMON_SOURCES ${HOJA_LIB_ROOT}/src/utilities/ns2_pairing_store.c)
 endif()

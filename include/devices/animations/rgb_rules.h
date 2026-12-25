@@ -40,6 +40,7 @@ typedef struct {
 void rgb_rules_init(void);
 bool rgb_rules_load(rgb_rules_s *out);
 bool rgb_rules_save(const rgb_rules_s *rules);
+bool rgb_rules_valid(const rgb_rules_s *rules);
 
 // Pure selection path used once per group per RGB frame. The caller renders only non-status
 // groups, then applies the manufacturer's player/notification overlays afterward.

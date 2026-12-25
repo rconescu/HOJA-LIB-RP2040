@@ -7,6 +7,9 @@
 #include "utilities/profiles.h"
 #include "utilities/crc32.h"
 #include "utilities/bench_log.h"
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+#include "devices/animations/rgb_rules_config.h"
+#endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/turbo_config.h"
 #endif
@@ -350,6 +353,12 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
         case WEBUSB_ID_PROFILE:
             profiles_webusb(data, size);
         break;
+
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+        case RGB_RULES_CONFIG_ID:
+            rgb_rules_config_command(data, size);
+        break;
+#endif
 
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
         case TURBO_CONFIG_ID:
