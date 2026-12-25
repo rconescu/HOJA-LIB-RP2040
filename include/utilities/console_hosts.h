@@ -81,6 +81,16 @@ bool console_hosts_forget_classic(const uint8_t host_mac[6]);
 // Returns -1 if no eligible host exists.
 int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX]);
 
+// Pure connection-attempt plan. The manufacturer's current pair is attempted
+// first in automatic mode; other saved hosts follow by priority. A manual
+// override attempts only the selected entry. If the manufacturer's slot has
+// the same MAC but a different key, that database entry is stale and never
+// authorizes a console-specific wake. No radio or flash operation occurs here.
+#define CONSOLE_HOSTS_ATTEMPTS_MAX (CONSOLE_HOSTS_MAX + 1u)
+uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
+                                    const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
+                                    console_host_s out[CONSOLE_HOSTS_ATTEMPTS_MAX]);
+
 // Read-only version 1 configuration reply. Request: [0xB1, 1, index], where
 // index 0xFF requests only the header. Reply is 17 bytes, zero padded:
 // [id, version, status, count, selected, index, MAC(6), type, wake, profile,

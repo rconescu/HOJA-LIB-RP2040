@@ -209,6 +209,71 @@ int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOL
     return best;
 }
 
+uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
+                                    const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
+                                    console_host_s out[CONSOLE_HOSTS_ATTEMPTS_MAX])
+{
+    if (!out)
+        return 0;
+    memset(out, 0, sizeof(console_host_s) * CONSOLE_HOSTS_ATTEMPTS_MAX);
+
+    const bool legacy_mac_present = legacy_mac && _console_hosts_valid_bytes(legacy_mac, 6);
+    const bool legacy_valid = legacy_mac_present && legacy_key &&
+                              _console_hosts_valid_bytes(legacy_key, 16);
+    const bool db_valid = _console_hosts_valid(hosts);
+    if (db_valid && hosts->selected != CONSOLE_HOSTS_AUTO)
+    {
+        const console_host_s *chosen = &hosts->hosts[hosts->selected];
+        // A manufacturer re-pair to the same address invalidates the old key.
+        if (legacy_mac_present && memcmp(chosen->host_mac, legacy_mac, 6) == 0 &&
+            (!legacy_valid || memcmp(chosen->link_key, legacy_key, 16) != 0))
+            return 0;
+        out[0] = *chosen;
+        return 1;
+    }
+
+    uint8_t count = 0;
+    if (legacy_valid)
+    {
+        console_host_s active = {.profile = 0};
+        memcpy(active.host_mac, legacy_mac, 6);
+        memcpy(active.link_key, legacy_key, 16);
+        if (db_valid)
+        {
+            int match = _console_hosts_find(hosts, legacy_mac);
+            if (match >= 0 && memcmp(hosts->hosts[match].link_key, legacy_key, 16) == 0)
+                active = hosts->hosts[match];
+        }
+        out[count++] = active;
+    }
+
+    if (!db_valid)
+        return count;
+
+    bool used[CONSOLE_HOSTS_MAX] = {false};
+    for (uint8_t i = 0; i < hosts->count; ++i)
+    {
+        int best = -1;
+        for (uint8_t j = 0; j < hosts->count; ++j)
+        {
+            if (used[j])
+                continue;
+            if (best < 0 || hosts->hosts[j].priority < hosts->hosts[best].priority)
+                best = j;
+        }
+        if (best < 0)
+            break;
+        used[best] = true;
+        const console_host_s *candidate = &hosts->hosts[best];
+        // A differing or damaged manufacturer pair must not resurrect a
+        // stale database key for the same console address.
+        if (legacy_mac_present && memcmp(candidate->host_mac, legacy_mac, 6) == 0)
+            continue;
+        out[count++] = *candidate;
+    }
+    return count;
+}
+
 bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN])
 {
     if (!out)
