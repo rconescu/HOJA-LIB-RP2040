@@ -18,7 +18,9 @@ typedef struct {
 
 typedef struct {
     uint64_t started_us[4];
+    uint64_t next_edge_us[4];
     uint8_t held_mask;
+    uint8_t output_on_mask;
     uint8_t release_required_mask;
     uint8_t expired_mask;
     uint8_t profile;
