@@ -415,6 +415,27 @@ static bool _send_pending = false;
 static floss_timer_t _reconnect_timer;
 static uint8_t _reconnect_tries = 0;
 
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+// Only a fresh explicit Switch-mode startup sweeps saved hosts. A dropped link
+// during Switch sleep retries the host that actually connected, never another
+// console. FLOSS's internal three retries are bounded by this page timer.
+#define BT_HAL_HOST_PAGE_US 7000000u
+#define BT_HAL_HOST_CANCEL_POLL_US 250000u
+#define BT_HAL_HOST_CANCEL_POLLS 20u
+static floss_timer_t _host_page_timer;
+static console_host_s _host_pages[CONSOLE_HOSTS_ATTEMPTS_MAX];
+static console_host_s _host_last;
+static uint8_t _host_page_count;
+static uint8_t _host_page_index;
+static uint8_t _host_cancel_polls;
+static bool _host_sweeping;
+static bool _host_last_valid;
+static bool _host_canceling;
+static bool _host_page_timer_ready;
+static void _bt_hal_host_auto_stop(void);
+static bool _bt_hal_host_last_paired(void);
+#endif
+
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
 static floss_timer_t _switch_resume_timer;
 static uint32_t _switch_resume_started_us;
@@ -599,6 +620,9 @@ static void _bt_hal_wii_iac_handler(floss_timer_t *t, void *arg)
 
 static void _bt_hal_shutdown(void)
 {
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    _bt_hal_host_auto_stop();
+#endif
 #if defined(HOJA_NS2_PROBE_LOG)
     // Who asked (the caller's address, for the map file)
     uint32_t from = (uint32_t)(uintptr_t)__builtin_return_address(0);
@@ -686,7 +710,12 @@ static bool _bt_hal_switch_resume_continue(void)
 {
     bool other_session = _pairing_mode || _cfg_hold || ble_config_active() ||
                          core_current_reportformat() != CORE_REPORTFORMAT_SWPRO || autodetect_pending();
-    bool can_reconnect = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO) && _bt_hal_switch_resume_power_ok();
+    bool paired = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO);
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    if (_host_last_valid)
+        paired = _bt_hal_host_last_paired();
+#endif
+    bool can_reconnect = paired && _bt_hal_switch_resume_power_ok();
     switch_reconnect_action_t action = switch_reconnect_action(time_us_32(), _switch_resume_started_us,
                                                                other_session, can_reconnect);
     if (action == SWITCH_RECONNECT_WAIT && !_shutdown_pending)
@@ -715,9 +744,14 @@ static void _bt_hal_switch_resume_tick(floss_timer_t *timer, void *arg)
 
 static bool _bt_hal_switch_resume_begin(void)
 {
+    bool paired = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO);
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    if (_host_last_valid)
+        paired = _bt_hal_host_last_paired();
+#endif
     if (core_current_reportformat() != CORE_REPORTFORMAT_SWPRO || _pairing_mode || _cfg_hold ||
         ble_config_active() || _shutdown_pending || autodetect_pending() ||
-        !transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO) || !_bt_hal_switch_resume_power_ok())
+        !paired || !_bt_hal_switch_resume_power_ok())
         return false;
 
     // The previous input/report stream is over. Discard queued output and
@@ -1327,6 +1361,132 @@ static void _bt_hal_wii_unknown_cid(uint16_t handle, uint16_t cid)
 /***********************************************/
 /********* Reconnecting ************************/
 
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+static void _bt_hal_host_auto_stop(void)
+{
+    if (_host_page_timer_ready)
+        floss_timer_stop(&_host_page_timer);
+    _host_sweeping = false;
+    _host_canceling = false;
+    _host_page_count = 0;
+    _host_page_index = 0;
+    _host_cancel_polls = 0;
+    _host_last_valid = false;
+    memset(_host_pages, 0, sizeof(_host_pages));
+    memset(&_host_last, 0, sizeof(_host_last));
+}
+
+static bool _bt_hal_host_page(const console_host_s *host)
+{
+    floss_addr_t addr;
+    floss_link_key_t key;
+    _bt_hal_addr_from_hoja(host->host_mac, &addr);
+    _bt_hal_reverse_bytes(host->link_key, key.key, sizeof(key.key));
+    key.type = 0x04;
+    const floss_bond_t *bond = floss_gap_bond_find(&addr);
+    bool ready = (bond && memcmp(bond->key.key, key.key, sizeof(key.key)) == 0) ||
+                 floss_gap_bond_add(&addr, &key) == FLOSS_OK;
+    memset(&key, 0, sizeof(key));
+    return ready && floss_hid_connect(&addr) == FLOSS_OK;
+}
+
+static bool _bt_hal_host_last_paired(void)
+{
+    if (!_host_last_valid)
+        return false;
+    floss_addr_t addr;
+    floss_link_key_t key;
+    _bt_hal_addr_from_hoja(_host_last.host_mac, &addr);
+    _bt_hal_reverse_bytes(_host_last.link_key, key.key, sizeof(key.key));
+    const floss_bond_t *bond = floss_gap_bond_find(&addr);
+    bool matched = bond && memcmp(bond->key.key, key.key, sizeof(key.key)) == 0;
+    memset(&key, 0, sizeof(key));
+    if (!matched)
+        return false;
+    if (memcmp(_host_last.host_mac, gamepad_config->host_mac_switch, 6) == 0)
+        return memcmp(_host_last.link_key, switchpair_config->link_key, 16) == 0;
+    console_hosts_s hosts;
+    return console_hosts_load(&hosts) &&
+           console_hosts_is_secondary_bond(&hosts, gamepad_config->host_mac_switch,
+                                           _host_last.host_mac, _host_last.link_key);
+}
+
+static void _bt_hal_host_auto_advance(void)
+{
+    // A synchronous bond/page failure skips just this host. Each address is
+    // attempted once; no timer or callback can restart the completed sweep.
+    while (_host_sweeping && ++_host_page_index < _host_page_count)
+    {
+        if (_bt_hal_host_page(&_host_pages[_host_page_index]))
+        {
+            floss_timer_start(&_host_page_timer, BT_HAL_HOST_PAGE_US);
+            return;
+        }
+    }
+    _bt_hal_host_auto_stop();
+    _bt_hal_set_discoverable(true);
+}
+
+static void _bt_hal_host_page_tick(floss_timer_t *timer, void *arg)
+{
+    (void)arg;
+    if (!_host_sweeping || _connected || _cfg_hold || _shutdown_pending)
+        return;
+    if (!_host_canceling)
+    {
+        _host_canceling = true;
+        _host_cancel_polls = 0;
+        if (floss_hid_state() == FLOSS_HID_STATE_CONNECTING)
+            floss_hid_disconnect();
+    }
+    if (floss_hid_state() == FLOSS_HID_STATE_IDLE)
+    {
+        // Let the GAP cancel completion settle before a new page starts.
+        if (_host_cancel_polls++ == 0)
+        {
+            floss_timer_start(timer, BT_HAL_HOST_CANCEL_POLL_US);
+            return;
+        }
+        _host_canceling = false;
+        _bt_hal_host_auto_advance();
+        return;
+    }
+    if (++_host_cancel_polls >= BT_HAL_HOST_CANCEL_POLLS)
+    {
+        // Never call another host while HID teardown is stuck.
+        _bt_hal_host_auto_stop();
+        _bt_hal_set_discoverable(true);
+        return;
+    }
+    floss_timer_start(timer, BT_HAL_HOST_CANCEL_POLL_US);
+}
+
+static bool _bt_hal_host_auto_begin(void)
+{
+    _bt_hal_host_auto_stop();
+    if (_pairing_mode || _cfg_hold || _shutdown_pending || autodetect_bt_calling() ||
+        core_current_reportformat() != CORE_REPORTFORMAT_SWPRO)
+        return false;
+    console_hosts_s hosts;
+    if (!console_hosts_load(&hosts) || hosts.selected != CONSOLE_HOSTS_AUTO)
+        return false;
+    _host_page_count = console_hosts_plan_attempts(&hosts, gamepad_config->host_mac_switch,
+                                                    switchpair_config->link_key, _host_pages);
+    if (_host_page_count < 2)
+    {
+        _bt_hal_host_auto_stop();
+        return false;
+    }
+    _host_sweeping = true;
+    _host_page_index = 0;
+    if (_bt_hal_host_page(&_host_pages[0]))
+        floss_timer_start(&_host_page_timer, BT_HAL_HOST_PAGE_US);
+    else
+        _bt_hal_host_auto_advance();
+    return true;
+}
+#endif
+
 // Reconnect to the host saved for this mode
 static void _bt_hal_reconnect_saved_host(void)
 {
@@ -1337,6 +1497,18 @@ static void _bt_hal_reconnect_saved_host(void)
     default:
     case CORE_REPORTFORMAT_SWPRO:
     {
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+        if (_host_sweeping)
+            return;
+#if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
+        if (_switch_resume_active && _bt_hal_host_last_paired())
+        {
+            if (!_bt_hal_host_page(&_host_last))
+                _bt_hal_set_discoverable(true);
+            return;
+        }
+#endif
+#endif
 #if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL
         console_hosts_s hosts;
         if (console_hosts_load(&hosts) && hosts.selected != CONSOLE_HOSTS_AUTO)
@@ -1478,6 +1650,24 @@ static void _bt_hal_call_link_up(const floss_gap_evt_t *evt)
 
 static void _bt_hal_on_connected(const floss_addr_t *host)
 {
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    if (_host_sweeping)
+    {
+        uint8_t connected_mac[6];
+        _bt_hal_addr_to_hoja(host, connected_mac);
+        if (_host_page_index < _host_page_count &&
+            memcmp(connected_mac, _host_pages[_host_page_index].host_mac, 6) == 0)
+        {
+            _host_last = _host_pages[_host_page_index];
+            _host_last_valid = true;
+        }
+        floss_timer_stop(&_host_page_timer);
+        _host_sweeping = false;
+        _host_canceling = false;
+        _host_page_count = 0;
+        memset(_host_pages, 0, sizeof(_host_pages));
+    }
+#endif
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
     _bt_hal_switch_resume_stop();
 #endif
@@ -1630,6 +1820,25 @@ static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
 {
     (void)reason;
     _connected = false;
+
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    if (_host_sweeping)
+    {
+        if (!_host_canceling)
+        {
+            floss_timer_stop(&_host_page_timer);
+            if (floss_hid_state() == FLOSS_HID_STATE_IDLE)
+                _bt_hal_host_auto_advance();
+            else
+            {
+                _host_canceling = true;
+                _host_cancel_polls = 0;
+                floss_timer_start(&_host_page_timer, BT_HAL_HOST_CANCEL_POLL_US);
+            }
+        }
+        return;
+    }
+#endif
 
     // Auto's call to this mode's host: no retries, Auto calls the next one
     if (autodetect_bt_calling())
@@ -2215,6 +2424,10 @@ static void _bt_hal_connect_resume(void)
     _reconnect_tries = 0;
     if (autodetect_bt_calling())
         BOOT_TIMELINE(TL_PAGE, core_current_reportformat());
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    if (_bt_hal_host_auto_begin())
+        return;
+#endif
     _bt_hal_reconnect_saved_host();
 }
 
@@ -2236,6 +2449,9 @@ static void _bt_hal_config_hold(bool hold)
     _bt_hal_apply_scan();
     if (hold)
     {
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+        _bt_hal_host_auto_stop();
+#endif
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
         _bt_hal_switch_resume_stop();
 #endif
@@ -2801,6 +3017,10 @@ static void _bt_hal_timers_init(void)
     floss_timer_init(&_report_timer, _bt_hal_report_tick, NULL);
     floss_timer_init(&_clock_timer, _bt_hal_clock_tick, NULL);
     floss_timer_init(&_reconnect_timer, _bt_hal_reconnect_handler, NULL);
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    floss_timer_init(&_host_page_timer, _bt_hal_host_page_tick, NULL);
+    _host_page_timer_ready = true;
+#endif
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
     floss_timer_init(&_switch_resume_timer, _bt_hal_switch_resume_tick, NULL);
 #endif
@@ -2827,6 +3047,10 @@ static void _bt_hal_timers_init(void)
 static bool _bt_hal_stack_start(const uint8_t *mac)
 {
     BOOT_TIMELINE(TL_STACK, 0);
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    _bt_hal_host_auto_stop();
+    _host_page_timer_ready = false;
+#endif
     _connected = false;
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
     (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
