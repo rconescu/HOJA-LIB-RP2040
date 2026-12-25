@@ -146,6 +146,7 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
 #define CONSOLE_HOSTS_CONTROL_SELECT 1u
 #define CONSOLE_HOSTS_CONTROL_CONFIRM 2u
 #define CONSOLE_HOSTS_CONTROL_PROFILE 3u
+#define CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM 4u
 void console_hosts_control_command(const uint8_t *data, uint32_t size);
 void console_hosts_control_task(void);
 void console_hosts_control_fail_pending(void);

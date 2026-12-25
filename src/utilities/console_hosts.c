@@ -388,6 +388,8 @@ static struct {
     uint8_t index;
     uint8_t value;
     uint8_t wake;
+    uint8_t expected_mac[6];
+    bool guarded;
     const webusb_sink_s *sink;
 } control;
 
@@ -409,10 +411,11 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
     if (!data || size < 4 || data[0] != CONSOLE_HOSTS_CONTROL_ID ||
         data[1] != CONSOLE_HOSTS_CONTROL_VERSION ||
         !((op == CONSOLE_HOSTS_CONTROL_SELECT && size == 4) ||
-          (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 6 &&
+          (op == CONSOLE_HOSTS_CONTROL_CONFIRM && (size == 6 || size == 12) &&
            (data[4] == CONSOLE_TYPE_SWITCH_1 || data[4] == CONSOLE_TYPE_SWITCH_2) &&
            (data[5] == CONSOLE_WAKE_NONE || data[5] == data[4])) ||
-          (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 5 && data[4] < PROFILES_COUNT)))
+          (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 5 && data[4] < PROFILES_COUNT) ||
+          (op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM && size == 10)))
     {
         _console_hosts_control_reply(op, index, 1, sink);
         return;
@@ -428,6 +431,10 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
     control.index = index;
     control.value = size > 4 ? data[4] : 0;
     control.wake = size > 5 ? data[5] : 0;
+    control.guarded = (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 12) ||
+                      op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM;
+    if (control.guarded)
+        memcpy(control.expected_mac, data + (op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6 : 4), 6);
     control.sink = sink;
     atomic_store_explicit(&control.state, CONTROL_QUEUED, memory_order_release);
 }
@@ -442,6 +449,10 @@ void console_hosts_control_task(void)
     const uint8_t index = control.index;
     const uint8_t value = control.value;
     const uint8_t wake = control.wake;
+    const bool guarded = control.guarded;
+    uint8_t expected_mac[6];
+    if (guarded)
+        memcpy(expected_mac, control.expected_mac, sizeof(expected_mac));
     const webusb_sink_s *sink = control.sink;
 
     console_hosts_s db;
@@ -457,6 +468,8 @@ void console_hosts_control_task(void)
     }
     else if (index >= db.count)
         status = 4;
+    else if (guarded && memcmp(db.hosts[index].host_mac, expected_mac, 6) != 0)
+        status = 5; // Slot changed after the owner's read: no record write.
     else if (op == CONSOLE_HOSTS_CONTROL_CONFIRM)
     {
         db.hosts[index].console_type = value;
@@ -465,6 +478,13 @@ void console_hosts_control_task(void)
     }
     else if (op == CONSOLE_HOSTS_CONTROL_PROFILE)
         db.hosts[index].profile = value;
+    else if (op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM)
+    {
+        // Undo an owner classification without forgetting the legitimate bond.
+        db.hosts[index].console_type = CONSOLE_TYPE_UNKNOWN;
+        db.hosts[index].wake = CONSOLE_WAKE_NONE;
+        db.hosts[index].confirmation = CONSOLE_CONFIRM_NONE;
+    }
 
     if (!status && !console_hosts_save(&db))
         status = 3;
