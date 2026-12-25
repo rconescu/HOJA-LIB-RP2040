@@ -1,0 +1,70 @@
+#ifndef UTILITIES_CONSOLE_HOSTS_H
+#define UTILITIES_CONSOLE_HOSTS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// Classic hosts are separate from the manufacturer's active Switch pair and the native Switch 2 bond.
+// A console type is never inferred from its address. Only a confirmed type permits a wake strategy.
+#define CONSOLE_HOSTS_MAX 4u
+#define CONSOLE_HOSTS_AUTO 0xFFu
+
+typedef enum
+{
+    CONSOLE_TYPE_UNKNOWN = 0,
+    CONSOLE_TYPE_SWITCH_1 = 1,
+    CONSOLE_TYPE_SWITCH_2 = 2,
+} console_type_t;
+
+typedef enum
+{
+    CONSOLE_WAKE_NONE = 0,
+    CONSOLE_WAKE_SWITCH_1 = 1,
+    CONSOLE_WAKE_SWITCH_2 = 2,
+} console_wake_t;
+
+typedef enum
+{
+    CONSOLE_CONFIRM_NONE = 0,
+    CONSOLE_CONFIRM_OWNER = 1,
+    CONSOLE_CONFIRM_USB = 2,
+    CONSOLE_CONFIRM_PROTOCOL = 3,
+} console_confirm_t;
+
+typedef struct
+{
+    uint8_t host_mac[6];
+    uint8_t link_key[16];
+    uint8_t console_type; // console_type_t; on-flash size must remain one byte
+    uint8_t wake;         // console_wake_t
+    uint8_t profile;      // Existing HOJA profile, 0..PROFILES_COUNT-1
+    uint8_t priority;     // Lower value is tried first in automatic mode
+    uint8_t confirmation; // console_confirm_t; never inferred from an address prefix
+    uint8_t reserved;
+} console_host_s;
+
+typedef struct
+{
+    uint8_t count;
+    uint8_t selected; // CONSOLE_HOSTS_AUTO or an index for manual override
+    console_host_s hosts[CONSOLE_HOSTS_MAX];
+} console_hosts_s;
+
+// Load the versioned, CRC-protected record. False leaves out unchanged.
+bool console_hosts_load(console_hosts_s *out);
+
+// Validate and save a complete replacement atomically. A failed write retains the previous record.
+// This API never writes the manufacturer's global settings or the native Switch 2 pairing record.
+bool console_hosts_save(const console_hosts_s *hosts);
+
+// Capture a completed Classic pairing without guessing its console type. Re-pairing the same
+// address with a new key clears the old type and wake authorization. Never evicts another host.
+// Call from the task loop, not an interrupt or USB/radio callback that cannot tolerate flash writes.
+bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t link_key[16],
+                                    uint8_t profile);
+
+// Choose a host among available entries. Manual selection never silently falls back.
+// Returns -1 if no eligible host exists.
+int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX]);
+
+#endif

@@ -1,0 +1,149 @@
+#include "utilities/console_hosts.h"
+
+#include <string.h>
+
+#include "hal/record_hal.h"
+#include "utilities/profiles.h"
+
+#define CONSOLE_HOSTS_MAGIC 0x54534F48u // HOST, little endian
+#define CONSOLE_HOSTS_VERSION 1u
+
+typedef struct
+{
+    uint32_t magic;
+    uint16_t version;
+    uint8_t count;
+    uint8_t selected;
+    console_host_s hosts[CONSOLE_HOSTS_MAX];
+} console_hosts_record_s;
+
+_Static_assert(sizeof(console_host_s) == 28u, "console host record size changed");
+_Static_assert(sizeof(console_hosts_record_s) == 120u, "console host database format changed");
+_Static_assert(sizeof(console_hosts_record_s) <= RECORD_HAL_PAYLOAD_MAX_LEN,
+               "console host database does not fit");
+_Static_assert(RECORD_HAL_ID_CONSOLE_HOSTS == 5u, "console host record id changed");
+
+static bool _console_hosts_valid_bytes(const uint8_t *value, uint8_t len)
+{
+    bool any_nonzero = false;
+    bool any_not_erased = false;
+    for (uint8_t i = 0; i < len; ++i)
+    {
+        any_nonzero |= value[i] != 0;
+        any_not_erased |= value[i] != 0xFFu;
+    }
+    return any_nonzero && any_not_erased;
+}
+
+static bool _console_hosts_valid(const console_hosts_s *db)
+{
+    if (!db || db->count > CONSOLE_HOSTS_MAX ||
+        (db->selected != CONSOLE_HOSTS_AUTO && db->selected >= db->count))
+        return false;
+
+    for (uint8_t i = 0; i < db->count; ++i)
+    {
+        const console_host_s *host = &db->hosts[i];
+        if (!_console_hosts_valid_bytes(host->host_mac, sizeof(host->host_mac)) ||
+            !_console_hosts_valid_bytes(host->link_key, sizeof(host->link_key)) ||
+            host->console_type > CONSOLE_TYPE_SWITCH_2 || host->wake > CONSOLE_WAKE_SWITCH_2 ||
+            host->profile >= PROFILES_COUNT || host->priority >= CONSOLE_HOSTS_MAX ||
+            host->confirmation > CONSOLE_CONFIRM_PROTOCOL || host->reserved != 0 ||
+            (host->console_type == CONSOLE_TYPE_UNKNOWN && host->confirmation != CONSOLE_CONFIRM_NONE) ||
+            (host->console_type != CONSOLE_TYPE_UNKNOWN && host->confirmation == CONSOLE_CONFIRM_NONE) ||
+            (host->wake != CONSOLE_WAKE_NONE && host->wake != host->console_type))
+            return false;
+        for (uint8_t prior = 0; prior < i; ++prior)
+            if (memcmp(host->host_mac, db->hosts[prior].host_mac, sizeof(host->host_mac)) == 0)
+                return false;
+    }
+    return true;
+}
+
+bool console_hosts_load(console_hosts_s *out)
+{
+    if (!out)
+        return false;
+    uint32_t len = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_CONSOLE_HOSTS, &len);
+    if (!stored || len != sizeof(console_hosts_record_s))
+        return false;
+
+    console_hosts_record_s record;
+    memcpy(&record, stored, sizeof(record));
+    if (record.magic != CONSOLE_HOSTS_MAGIC || record.version != CONSOLE_HOSTS_VERSION)
+        return false;
+    console_hosts_s candidate = {.count = record.count, .selected = record.selected};
+    memcpy(candidate.hosts, record.hosts, sizeof(candidate.hosts));
+    if (!_console_hosts_valid(&candidate))
+        return false;
+    *out = candidate;
+    return true;
+}
+
+bool console_hosts_save(const console_hosts_s *hosts)
+{
+    if (!_console_hosts_valid(hosts))
+        return false;
+    console_hosts_record_s record = {
+        .magic = CONSOLE_HOSTS_MAGIC,
+        .version = CONSOLE_HOSTS_VERSION,
+        .count = hosts->count,
+        .selected = hosts->selected,
+    };
+    memcpy(record.hosts, hosts->hosts, hosts->count * sizeof(console_host_s));
+    uint32_t stored_len = 0;
+    const uint8_t *stored = record_hal_find(RECORD_HAL_ID_CONSOLE_HOSTS, &stored_len);
+    if (stored && stored_len == sizeof(record) && memcmp(stored, &record, sizeof(record)) == 0)
+        return true;
+    const record_hal_part_s part = {.data = &record, .len = sizeof(record)};
+    return record_hal_write(RECORD_HAL_ID_CONSOLE_HOSTS, &part, 1);
+}
+
+bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t link_key[16],
+                                    uint8_t profile)
+{
+    if (!host_mac || !link_key || profile >= PROFILES_COUNT ||
+        !_console_hosts_valid_bytes(host_mac, 6) || !_console_hosts_valid_bytes(link_key, 16))
+        return false;
+
+    console_hosts_s db = {.selected = CONSOLE_HOSTS_AUTO};
+    if (record_hal_find(RECORD_HAL_ID_CONSOLE_HOSTS, NULL) && !console_hosts_load(&db))
+        return false; // Preserve a corrupt or future-version record for recovery.
+
+    uint8_t index = 0;
+    while (index < db.count && memcmp(db.hosts[index].host_mac, host_mac, 6) != 0)
+        ++index;
+    if (index == db.count)
+    {
+        if (db.count == CONSOLE_HOSTS_MAX)
+            return false;
+        ++db.count;
+        db.hosts[index].priority = index;
+    }
+    else if (memcmp(db.hosts[index].link_key, link_key, 16) != 0)
+    {
+        db.hosts[index].console_type = CONSOLE_TYPE_UNKNOWN;
+        db.hosts[index].wake = CONSOLE_WAKE_NONE;
+        db.hosts[index].confirmation = CONSOLE_CONFIRM_NONE;
+    }
+    memcpy(db.hosts[index].host_mac, host_mac, 6);
+    memcpy(db.hosts[index].link_key, link_key, 16);
+    db.hosts[index].profile = profile;
+    db.selected = index;
+    return console_hosts_save(&db);
+}
+
+int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX])
+{
+    if (!_console_hosts_valid(hosts) || !available)
+        return -1;
+    if (hosts->selected != CONSOLE_HOSTS_AUTO)
+        return available[hosts->selected] ? hosts->selected : -1;
+
+    int best = -1;
+    for (uint8_t i = 0; i < hosts->count; ++i)
+        if (available[i] && (best < 0 || hosts->hosts[i].priority < hosts->hosts[best].priority))
+            best = i;
+    return best;
+}

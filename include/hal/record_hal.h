@@ -15,6 +15,7 @@
 // a Bluetooth stack's own keys, on a board whose stack keeps them here (hal/nrf52/ble/floss_port.c)
 #define RECORD_HAL_ID_RADIO        (RECORD_HAL_IDS - 1u)
 #define RECORD_HAL_ID_NS2_PAIRING  (RECORD_HAL_IDS - 2u) // Isolated native bench bond on R4K
+#define RECORD_HAL_ID_CONSOLE_HOSTS (RECORD_HAL_IDS - 3u) // Versioned Classic host database
 #define RECORD_HAL_SECTOR_LEN      4096u // One record per flash sector
 #define RECORD_HAL_HEADER_LEN      20u
 #define RECORD_HAL_PAYLOAD_MAX_LEN (RECORD_HAL_SECTOR_LEN - RECORD_HAL_HEADER_LEN)
