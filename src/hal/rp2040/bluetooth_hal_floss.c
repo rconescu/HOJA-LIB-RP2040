@@ -1446,8 +1446,15 @@ static bool _bt_hal_host_page(const console_host_s *host)
     _bt_hal_reverse_bytes(host->link_key, key.key, sizeof(key.key));
     key.type = 0x04;
     const floss_bond_t *bond = floss_gap_bond_find(&addr);
-    bool ready = (bond && memcmp(bond->key.key, key.key, sizeof(key.key)) == 0) ||
-                 floss_gap_bond_add(&addr, &key) == FLOSS_OK;
+    if (!bond || memcmp(bond->key.key, key.key, sizeof(key.key)) != 0)
+    {
+        // FLOSS's add result does not prove its flash write succeeded. The
+        // durable GCU host record is authoritative; verify the RAM key that
+        // this immediate page will actually use.
+        if (floss_gap_bond_add(&addr, &key) == FLOSS_OK)
+            bond = floss_gap_bond_find(&addr);
+    }
+    bool ready = bond && memcmp(bond->key.key, key.key, sizeof(key.key)) == 0;
     memset(&key, 0, sizeof(key));
     return ready && floss_hid_connect(&addr) == FLOSS_OK;
 }
@@ -1590,9 +1597,17 @@ static void _bt_hal_reconnect_saved_host(void)
             manual_key.type = 0x04;
             const floss_bond_t *manual_bond = floss_gap_bond_find(&addr);
             if (!manual_bond || memcmp(manual_bond->key.key, manual_key.key, 16))
-                floss_gap_bond_add(&addr, &manual_key);
+            {
+                if (floss_gap_bond_add(&addr, &manual_key) == FLOSS_OK)
+                    manual_bond = floss_gap_bond_find(&addr);
+            }
+            bool ready = manual_bond &&
+                         memcmp(manual_bond->key.key, manual_key.key, 16) == 0;
             memset(&manual_key, 0, sizeof(manual_key));
-            floss_hid_connect(&addr);
+            if (ready)
+                floss_hid_connect(&addr);
+            else
+                _bt_hal_set_discoverable(true);
             return;
         }
 #endif
@@ -1611,9 +1626,15 @@ static void _bt_hal_reconnect_saved_host(void)
 
         const floss_bond_t *bond = floss_gap_bond_find(&addr);
         if (!bond || memcmp(bond->key.key, key.key, 16))
-            floss_gap_bond_add(&addr, &key);
+        {
+            if (floss_gap_bond_add(&addr, &key) == FLOSS_OK)
+                bond = floss_gap_bond_find(&addr);
+        }
 
-        floss_hid_connect(&addr);
+        if (bond && memcmp(bond->key.key, key.key, 16) == 0)
+            floss_hid_connect(&addr);
+        else
+            _bt_hal_set_discoverable(true);
     }
     break;
 
