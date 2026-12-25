@@ -1097,8 +1097,6 @@ static void _bt_hal_try_send(void)
     }
 
     _send_pending = false;
-    _wii_last_report_ms = _bt_hal_now_ms();
-
     core_report_s report = {0};
 #if HOJA_BT_FLOSS_DIAG
     uint32_t gen_start = time_us_32();
@@ -1119,7 +1117,8 @@ static void _bt_hal_try_send(void)
         uint32_t send_start = time_us_32();
         uint32_t send_txn0 = _diag_bus_count, send_bus0 = _diag_bus_us;
 #endif
-        floss_hid_send_input_now(report.data[0], &report.data[1], (uint16_t)(report.size - 1));
+        floss_err_t sent = floss_hid_send_input_now(report.data[0], &report.data[1],
+                                                    (uint16_t)(report.size - 1));
 #if HOJA_BT_FLOSS_DIAG
         uint32_t send_txn = _diag_bus_count - send_txn0;
         _diag_send_txn = (uint8_t)(send_txn > 255u ? 255u : send_txn);
@@ -1130,7 +1129,21 @@ static void _bt_hal_try_send(void)
         if (send_us > _diag_send_max_us)
             _diag_send_max_us = send_us;
 #endif
-        tasks_mark_sent_isr();
+        if (sent == FLOSS_OK)
+        {
+            _wii_last_report_ms = _bt_hal_now_ms();
+            tasks_mark_sent_isr();
+        }
+        else if (sent == FLOSS_ERR_BUSY && _connected)
+        {
+            // The shared FLOSS buffer pool can empty after can_send_now().
+            // Regenerate on the next poll so old input never queues behind it.
+            _send_pending = true;
+#if HOJA_BT_FLOSS_DIAG
+            _diag_defer_counted = true;
+            _diag_deferred++;
+#endif
+        }
     }
 }
 
