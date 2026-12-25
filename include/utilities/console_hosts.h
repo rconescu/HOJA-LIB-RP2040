@@ -77,6 +77,12 @@ bool console_hosts_select(uint8_t selected);
 // forget the radio bond and the manufacturer's active pairing if either refers to this host.
 bool console_hosts_forget_classic(const uint8_t host_mac[6]);
 
+// Manufacturer FORGET_HOST precondition. Missing or invalid ID 5 data cannot
+// authorize a runtime host, so it does not block the manufacturer command.
+// A valid matching record must be removed successfully before HHL clears its
+// slot or the radio bond; false leaves those operations to the caller.
+bool console_hosts_forget_legacy_preflight(const uint8_t host_mac[6]);
+
 // Choose a host among available entries. Manual selection never silently falls back.
 // Returns -1 if no eligible host exists.
 int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX]);

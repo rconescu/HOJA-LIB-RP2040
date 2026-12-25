@@ -195,6 +195,18 @@ bool console_hosts_forget_classic(const uint8_t host_mac[6])
     return console_hosts_save(&db);
 }
 
+bool console_hosts_forget_legacy_preflight(const uint8_t host_mac[6])
+{
+    if (!host_mac)
+        return false;
+    console_hosts_s db;
+    if (!console_hosts_load(&db))
+        return true; // This firmware cannot use an absent or invalid ID 5 record.
+    if (_console_hosts_find(&db, host_mac) < 0)
+        return true;
+    return console_hosts_forget_classic(host_mac);
+}
+
 int console_hosts_pick(const console_hosts_s *hosts, const bool available[CONSOLE_HOSTS_MAX])
 {
     if (!_console_hosts_valid(hosts) || !available)

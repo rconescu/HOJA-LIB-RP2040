@@ -7,6 +7,9 @@
 #include "input/imu.h"
 #include "usb/webusb.h"
 #include "utilities/settings.h"
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+#include "utilities/console_hosts.h"
+#endif
 
 #define PROFILES_RECORD_GLOBAL 0u
 #define PROFILES_RECORD_FIRST  1u // Profile n is record 1 + n
@@ -111,6 +114,10 @@ static uint8_t _profiles_tries = 0; // Failed writes in a row
 static bool _profiles_upgrade_global = false;
 static uint8_t _profiles_upgrade_mask = 0;
 static profiles_request_s _profiles_request;
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+static bool _profiles_switch_capture_pending;
+static bool _profiles_switch_capture_ready;
+#endif
 
 uint8_t profiles_active_index(void)
 {
@@ -375,6 +382,10 @@ static bool _profiles_write_upgraded(uint8_t profile)
 
 void profiles_init(void)
 {
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+    _profiles_switch_capture_pending = false;
+    _profiles_switch_capture_ready = false;
+#endif
     _profiles_ready = record_hal_init();
     if (!_profiles_ready)
         return;
@@ -423,6 +434,13 @@ bool profiles_save(void)
     return true;
 }
 
+void profiles_queue_switch_pair_capture(void)
+{
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+    _profiles_switch_capture_pending = true;
+#endif
+}
+
 bool profiles_save_with_reply(void)
 {
     if (!profiles_save())
@@ -448,6 +466,20 @@ void profiles_task(uint64_t now_us)
     (void)now_us;
     if (!_profiles_ready || (_profiles_tries >= PROFILES_WRITE_TRIES))
         return;
+
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+    // Write at most one record in a task run. The HHL global settings record
+    // must be durable before we copy its pair into the optional ID 5 record.
+    if (_profiles_switch_capture_ready && !_profiles_pending())
+    {
+        _profiles_switch_capture_ready = false;
+        if (gamepad_config && switchpair_config)
+            (void)console_hosts_remember_classic(gamepad_config->host_mac_switch,
+                                                 switchpair_config->link_key,
+                                                 _profiles_active);
+        return;
+    }
+#endif
 
     if (_profiles_request.apply && !_profiles_dirty_mask && !_profiles_upgrade_global && !_profiles_upgrade_mask &&
         !_profiles_request_apply())
@@ -476,6 +508,13 @@ void profiles_task(uint64_t now_us)
 
     if (!_profiles_pending())
     {
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+        if (_profiles_switch_capture_pending)
+        {
+            _profiles_switch_capture_pending = false;
+            _profiles_switch_capture_ready = true;
+        }
+#endif
         _profiles_answer(true);
         _profiles_answer_save(true);
     }

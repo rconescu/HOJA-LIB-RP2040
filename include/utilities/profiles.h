@@ -55,6 +55,10 @@ bool profiles_save_with_reply(void);
 // From the task loop: writes one waiting record a run, and answers the app's request once stored
 void profiles_task(uint64_t now_us);
 
+// GCU opt-in: remember the HHL Switch pair in ID 5 after its global record
+// has been written by profiles_task. Never write ID 5 from a USB/HCI callback.
+void profiles_queue_switch_pair_capture(void);
+
 // WEBUSB_ID_PROFILE, from the task loop's core (as every WebUSB transport calls it). INFO is
 // answered here; the others from profiles_task.
 void profiles_webusb(const uint8_t *data, uint32_t size);

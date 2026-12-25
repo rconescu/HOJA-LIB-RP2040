@@ -15,6 +15,9 @@
 
 #include "utilities/settings.h"
 #include "utilities/pcm.h"
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+#include "utilities/profiles.h"
+#endif
 
 #include "devices/battery.h"
 #include "devices/fuelgauge.h"
@@ -271,6 +274,12 @@ void ns_api_hook_set_usbpair(ns_usbpair_s pairing_data)
     memcpy(switchpair_config->link_key, pairing_data.link_key, 16);
     switchpair_config->switchpair_config_version = CFG_BLOCK_SWITCHPAIR_VERSION;
     settings_commit_blocks();
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+    // The manufacturer pair remains authoritative. ID 5 is captured only
+    // after profiles_task durably writes the HHL global record; the USB/HCI
+    // pairing callback never performs an extra flash write.
+    profiles_queue_switch_pair_capture();
+#endif
 #endif
 }
 

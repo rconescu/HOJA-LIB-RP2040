@@ -38,6 +38,9 @@
 #include "utilities/tasks.h"
 #include "utilities/sysmon.h"
 #include "devices/rgb.h"
+#if defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC
+#include "utilities/console_hosts.h"
+#endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
 #include "devices/animations/rgb_rules.h"
 #endif
@@ -3224,6 +3227,15 @@ bool transport_bt_forget_host(core_reportformat_t format)
     default:
         return false;
     }
+
+#if defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC
+    // The new host database is optional. When it contains the HHL host,
+    // remove that key before reporting a successful manufacturer forget.
+    // A failed ID 5 write leaves the radio bond and HHL slot intact.
+    if (format == CORE_REPORTFORMAT_SWPRO &&
+        !console_hosts_forget_legacy_preflight(mac))
+        return false;
+#endif
 
     // Its keys from every address we paired it under, whether or not the radio runs now
     if (_bt_hal_is_stored_identity_valid(mac))
