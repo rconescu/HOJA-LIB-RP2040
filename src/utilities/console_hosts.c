@@ -165,6 +165,12 @@ bool console_hosts_confirm(const uint8_t host_mac[6], console_type_t type,
     int index = _console_hosts_find(&db, host_mac);
     if (index < 0)
         return false;
+    const console_host_s *existing = &db.hosts[index];
+    if (existing->console_type == type && existing->confirmation > evidence)
+        evidence = (console_confirm_t)existing->confirmation;
+    else if (existing->console_type != CONSOLE_TYPE_UNKNOWN &&
+             existing->console_type != type && existing->confirmation > evidence)
+        return false; // Clear a stronger conflicting classification explicitly.
     db.hosts[index].console_type = type;
     db.hosts[index].confirmation = evidence;
     db.hosts[index].wake = wake;
@@ -515,13 +521,20 @@ void console_hosts_control_task(void)
         status = 5; // Slot changed after the owner's read: no record write.
     else if (op == CONSOLE_HOSTS_CONTROL_CONFIRM)
     {
+        if (db.hosts[index].console_type != CONSOLE_TYPE_UNKNOWN &&
+            db.hosts[index].console_type != value &&
+            db.hosts[index].confirmation > CONSOLE_CONFIRM_OWNER)
+            status = 6; // A stronger conflicting type needs explicit clear first.
         // Updating a wake preference for the same verified console must not
         // downgrade stronger USB or protocol evidence to owner-only evidence.
-        if (db.hosts[index].console_type != value ||
-            db.hosts[index].confirmation == CONSOLE_CONFIRM_NONE)
-            db.hosts[index].confirmation = CONSOLE_CONFIRM_OWNER;
-        db.hosts[index].console_type = value;
-        db.hosts[index].wake = wake;
+        if (!status)
+        {
+            if (db.hosts[index].console_type != value ||
+                db.hosts[index].confirmation == CONSOLE_CONFIRM_NONE)
+                db.hosts[index].confirmation = CONSOLE_CONFIRM_OWNER;
+            db.hosts[index].console_type = value;
+            db.hosts[index].wake = wake;
+        }
     }
     else if (op == CONSOLE_HOSTS_CONTROL_PROFILE)
         db.hosts[index].profile = value;

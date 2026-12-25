@@ -67,6 +67,8 @@ bool console_hosts_remember_classic(const uint8_t host_mac[6], const uint8_t lin
 // A trusted owner action or verified protocol/USB identity may confirm the console type.
 // USB pairing by itself is not proof of Switch 1 versus Switch 2. The caller must supply
 // the evidence; this function never infers type from the address or link key.
+// Weaker evidence cannot replace a conflicting verified type or downgrade a
+// same-type confirmation. Explicit clear is required before owner correction.
 bool console_hosts_confirm(const uint8_t host_mac[6], console_type_t type,
                            console_confirm_t evidence, console_wake_t wake);
 
