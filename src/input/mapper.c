@@ -1414,6 +1414,30 @@ mapper_input_s mapper_get_translated_input()
     return _mapper_operation(&_translated_op);
 }
 
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+static bool _mapper_physical_code_down(const mapper_input_s *raw, mapper_input_code_t code)
+{
+    return code >= 0 && code < INPUT_CODE_MAX &&
+           (raw->presses[code] || raw->inputs[code] > 0);
+}
+
+static bool _mapper_manufacturer_macro_active(const mapper_input_s *raw)
+{
+    const hoja_config_s *cfg = hoja_config_get();
+    if (!cfg)
+        return true; // Fail closed if the board's reserved chords are unavailable.
+    const mapper_input_code_t *shipping = cfg->shipping_macro_code;
+    const mapper_input_code_t *sync = cfg->sync_macro_code;
+    if (_mapper_physical_code_down(raw, cfg->tourney_macro_code))
+        return true;
+    if (_mapper_physical_code_down(raw, shipping[0]) &&
+        (shipping[1] == INPUT_CODE_UNUSED || _mapper_physical_code_down(raw, shipping[1])))
+        return true;
+    return _mapper_physical_code_down(raw, sync[0]) &&
+           (sync[1] == INPUT_CODE_UNUSED || _mapper_physical_code_down(raw, sync[1]));
+}
+#endif
+
 mapper_input_s mapper_get_input()
 {
     static analog_data_s joysticks;
@@ -1457,7 +1481,8 @@ mapper_input_s mapper_get_input()
     // Sequence outputs are applied after turbo so synthetic presses cannot
     // inadvertently start or inherit a turbo phase.
     face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
-                                transport_current_connection() == TP_CONNSTAT_CONNECTED,
+                                transport_current_connection() == TP_CONNSTAT_CONNECTED &&
+                                !_mapper_manufacturer_macro_active(&hovers),
                                 sys_hal_now_us(), &output);
 #endif
     return output;

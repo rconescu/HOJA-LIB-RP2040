@@ -8,11 +8,11 @@ bool face_sequence_valid(const face_sequence_s *sequence, uint8_t profile)
 {
     if (!sequence || profile >= 4 || sequence->reserved)
         return false;
-    if (sequence->count == 0)
-        return sequence->trigger_mask == 0;
-    if (profile == 0 || sequence->count > FACE_SEQUENCE_MAX_STEPS ||
+    if (sequence->count == 0 && sequence->trigger_mask)
+        return false;
+    if (sequence->count && (profile == 0 || sequence->count > FACE_SEQUENCE_MAX_STEPS ||
         (sequence->trigger_mask & ~FACE_SEQUENCE_MASK) ||
-        __builtin_popcount((unsigned)sequence->trigger_mask) != 2)
+        __builtin_popcount((unsigned)sequence->trigger_mask) != 2))
         return false;
     uint32_t total_ms = 0;
     for (uint8_t i = 0; i < sequence->count; ++i) {
@@ -21,6 +21,11 @@ bool face_sequence_valid(const face_sequence_s *sequence, uint8_t profile)
             step->duration_ms < 20 || step->duration_ms > 500)
             return false;
         total_ms += step->duration_ms;
+    }
+    for (uint8_t i = sequence->count; i < FACE_SEQUENCE_MAX_STEPS; ++i) {
+        const face_sequence_step_s *step = &sequence->steps[i];
+        if (step->face_mask || step->reserved || step->duration_ms)
+            return false;
     }
     return total_ms <= FACE_SEQUENCE_MAX_TOTAL_MS;
 }

@@ -17,6 +17,9 @@
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/turbo_config.h"
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+#include "input/face_sequence_config.h"
+#endif
 #if (defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE) || \
     (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL)
 #include "utilities/console_hosts.h"
@@ -581,6 +584,9 @@ void profiles_task(uint64_t now_us)
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
         turbo_config_fail_pending();
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+        face_sequence_config_fail_pending();
+#endif
         return;
     }
 
@@ -676,7 +682,8 @@ void profiles_task(uint64_t now_us)
         _profiles_answer_save(true);
 #if (defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES) || \
     (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL) || \
-    (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO)
+    (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
+    (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
         if (step == PROFILES_STEP_IDLE
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
             && !_profiles_switch_capture_ready
@@ -690,6 +697,10 @@ void profiles_task(uint64_t now_us)
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
             if (!optional_processed)
                 optional_processed = turbo_config_task();
+#endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+            if (!optional_processed)
+                optional_processed = face_sequence_config_task();
 #endif
 #if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
             // At most one optional record write per settings tick.

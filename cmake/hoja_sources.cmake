@@ -59,7 +59,8 @@ endif()
 if(HOJA_GCU_R4K_FACE_SEQUENCE)
   list(APPEND HOJA_COMMON_SOURCES
     ${HOJA_LIB_ROOT}/src/input/face_sequence.c
-    ${HOJA_LIB_ROOT}/src/input/face_sequence_runtime.c)
+    ${HOJA_LIB_ROOT}/src/input/face_sequence_runtime.c
+    ${HOJA_LIB_ROOT}/src/input/face_sequence_config.c)
 endif()
 
 if(HOJA_GCU_R4K_RGB_RULES)

@@ -13,6 +13,9 @@
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/turbo_config.h"
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+#include "input/face_sequence_config.h"
+#endif
 #if (defined(HOJA_GCU_R4K_HOST_CONFIG) && HOJA_GCU_R4K_HOST_CONFIG) || \
     (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL)
 #include "utilities/console_hosts.h"
@@ -363,6 +366,12 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
         case TURBO_CONFIG_ID:
             turbo_config_command(data, size);
+        break;
+#endif
+
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+        case FACE_SEQUENCE_CONFIG_ID:
+            face_sequence_config_command(data, size);
         break;
 #endif
 

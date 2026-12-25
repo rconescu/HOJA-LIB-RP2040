@@ -24,8 +24,13 @@ _Static_assert(RECORD_HAL_ID_FACE_SEQUENCE == 10u && RECORD_HAL_IDS == 11u,
 
 static atomic_uint_fast32_t active[FACE_SEQUENCE_PROFILE_COUNT][FACE_SEQUENCE_WORDS];
 static atomic_uint_fast32_t generation;
+static atomic_bool record_supported = true;
 static face_sequence_state_s states[2];
 static uint32_t seen_generation[2];
+static uint8_t cached_profile[2] = {0xffu, 0xffu};
+// Each report core alone owns its cached profile. A writer publishes the
+// atomic words behind generation, but ordinary reports only read generation.
+static face_sequence_s cached_sequence[2];
 
 static bool all_valid(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
@@ -52,6 +57,7 @@ static void publish(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 void face_sequence_runtime_init(void)
 {
     face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT] = {0};
+    bool supported = true;
     uint32_t len = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_FACE_SEQUENCE, &len);
     if (stored && len == sizeof(face_sequence_record_s)) {
@@ -61,13 +67,19 @@ void face_sequence_runtime_init(void)
             record.version == FACE_SEQUENCE_RECORD_VERSION && !record.reserved &&
             all_valid(record.profiles))
             memcpy(profiles, record.profiles, sizeof(profiles));
+        else
+            supported = false;
     }
+    else if (stored)
+        supported = false;
+    atomic_store_explicit(&record_supported, supported, memory_order_release);
     publish(profiles);
 }
 
 bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
-    if (!all_valid(profiles))
+    if (!atomic_load_explicit(&record_supported, memory_order_acquire) ||
+        !all_valid(profiles))
         return false;
     face_sequence_record_s record = {.magic = FACE_SEQUENCE_RECORD_MAGIC,
                                      .version = FACE_SEQUENCE_RECORD_VERSION};
@@ -85,7 +97,7 @@ bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PRO
 
 bool face_sequence_runtime_get(face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
-    if (!profiles)
+    if (!profiles || !atomic_load_explicit(&record_supported, memory_order_acquire))
         return false;
     for (unsigned attempt = 0; attempt < 2; ++attempt) {
         uint32_t before = atomic_load_explicit(&generation, memory_order_seq_cst);
@@ -114,22 +126,47 @@ void face_sequence_runtime_apply(uint8_t core, uint8_t profile, bool connected,
         face_sequence_reset(state);
         return;
     }
-    face_sequence_s sequence = {0};
-    if (profile < FACE_SEQUENCE_PROFILE_COUNT) {
-        uint32_t words[FACE_SEQUENCE_WORDS];
-        for (unsigned i = 0; i < FACE_SEQUENCE_WORDS; ++i)
-            words[i] = (uint32_t)atomic_load_explicit(&active[profile][i], memory_order_seq_cst);
-        memcpy(&sequence, words, sizeof(words));
+    if (seen_generation[core] != before || cached_profile[core] != profile) {
+        face_sequence_s sequence = {0};
+        if (profile < FACE_SEQUENCE_PROFILE_COUNT) {
+            uint32_t words[FACE_SEQUENCE_WORDS];
+            for (unsigned i = 0; i < FACE_SEQUENCE_WORDS; ++i)
+                words[i] = (uint32_t)atomic_load_explicit(&active[profile][i], memory_order_seq_cst);
+            memcpy(&sequence, words, sizeof(words));
+        }
+        if (atomic_load_explicit(&generation, memory_order_seq_cst) != before) {
+            face_sequence_reset(state);
+            return;
+        }
+        cached_sequence[core] = sequence;
+        cached_profile[core] = profile;
+        seen_generation[core] = before;
+        face_sequence_reset(state);
     }
-    if (atomic_load_explicit(&generation, memory_order_seq_cst) != before) {
+    else if (atomic_load_explicit(&generation, memory_order_seq_cst) != before) {
         face_sequence_reset(state);
         return;
     }
-    if (seen_generation[core] != before) {
-        face_sequence_reset(state);
-        seen_generation[core] = before;
+    if (!cached_sequence[core].count) {
+        face_sequence_apply(state, &cached_sequence[core], profile, connected, now_us, mapped);
+        return;
     }
-    face_sequence_apply(state, &sequence, profile, connected, now_us, mapped);
+    uint16_t original_inputs[4];
+    bool original_presses[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        original_inputs[i] = mapped->inputs[i];
+        original_presses[i] = mapped->presses[i];
+    }
+    face_sequence_apply(state, &cached_sequence[core], profile, connected, now_us, mapped);
+    if (atomic_load_explicit(&generation, memory_order_seq_cst) != before) {
+        // Publication overlapped the report. Restore the pre-sequence mapped
+        // face output, including any physical turbo phase, and rearm on release.
+        for (unsigned i = 0; i < 4; ++i) {
+            mapped->inputs[i] = original_inputs[i];
+            mapped->presses[i] = original_presses[i];
+        }
+        face_sequence_reset(state);
+    }
 }
 
 #endif
