@@ -52,7 +52,8 @@ set(HOJA_COMMON_SOURCES
 if(HOJA_GCU_R4K_TURBO)
   list(APPEND HOJA_COMMON_SOURCES
     ${HOJA_LIB_ROOT}/src/input/turbo.c
-    ${HOJA_LIB_ROOT}/src/input/turbo_runtime.c)
+    ${HOJA_LIB_ROOT}/src/input/turbo_runtime.c
+    ${HOJA_LIB_ROOT}/src/input/turbo_config.c)
 endif()
 
 if(HOJA_NS2_BLE_PROBE OR HOJA_NS2_USB_ENROLL)

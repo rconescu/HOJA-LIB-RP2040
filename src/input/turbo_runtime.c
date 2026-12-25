@@ -56,10 +56,12 @@ static void publish(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 {
     // Odd generation means an update is in progress. The input path reads at
     // most one profile and falls back to raw input on a concurrent update.
-    atomic_fetch_add_explicit(&generation, 1, memory_order_acq_rel);
+    // Total order keeps the reader from seeing a new profile word while it
+    // still observes the old even generation on the other RP2040 core.
+    atomic_fetch_add_explicit(&generation, 1, memory_order_seq_cst);
     for (uint8_t i = 0; i < TURBO_PROFILE_COUNT; ++i)
-        atomic_store_explicit(&active[i], pack(&profiles[i]), memory_order_relaxed);
-    atomic_fetch_add_explicit(&generation, 1, memory_order_release);
+        atomic_store_explicit(&active[i], pack(&profiles[i]), memory_order_seq_cst);
+    atomic_fetch_add_explicit(&generation, 1, memory_order_seq_cst);
 }
 
 void turbo_runtime_init(void)
@@ -96,13 +98,30 @@ bool turbo_runtime_save(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
     return true;
 }
 
+bool turbo_runtime_get(turbo_profile_s profiles[TURBO_PROFILE_COUNT])
+{
+    if (!profiles)
+        return false;
+    for (unsigned attempt = 0; attempt < 2; ++attempt)
+    {
+        uint32_t before = atomic_load_explicit(&generation, memory_order_seq_cst);
+        if (before & 1u)
+            continue;
+        for (uint8_t i = 0; i < TURBO_PROFILE_COUNT; ++i)
+            profiles[i] = unpack((uint32_t)atomic_load_explicit(&active[i], memory_order_seq_cst));
+        if (atomic_load_explicit(&generation, memory_order_seq_cst) == before)
+            return true;
+    }
+    return false;
+}
+
 void turbo_runtime_apply(uint8_t core, uint8_t profile, bool connected, uint64_t now_us,
                          mapper_input_s *mapped)
 {
     if (!mapped || core >= 2)
         return;
     turbo_state_s *state = &states[core];
-    const uint32_t current = atomic_load_explicit(&generation, memory_order_acquire);
+    const uint32_t current = atomic_load_explicit(&generation, memory_order_seq_cst);
     if (current & 1u)
     {
         turbo_reset(state);
@@ -110,8 +129,8 @@ void turbo_runtime_apply(uint8_t core, uint8_t profile, bool connected, uint64_t
     }
     uint32_t packed = 0;
     if (profile < TURBO_PROFILE_COUNT)
-        packed = (uint32_t)atomic_load_explicit(&active[profile], memory_order_relaxed);
-    if (atomic_load_explicit(&generation, memory_order_acquire) != current)
+        packed = (uint32_t)atomic_load_explicit(&active[profile], memory_order_seq_cst);
+    if (atomic_load_explicit(&generation, memory_order_seq_cst) != current)
     {
         turbo_reset(state);
         return;
