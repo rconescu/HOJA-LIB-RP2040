@@ -30,6 +30,7 @@ _Static_assert(PROFILES_COUNT <= 8u, "profile mask is too small");
 static rgb_rules_s active_rules;
 static uint32_t extra_context;
 static atomic_bool pairing_active;
+static atomic_bool update_active;
 
 static bool valid(const rgb_rules_s *rules)
 {
@@ -99,6 +100,7 @@ void rgb_rules_init(void)
         memset(&active_rules, 0, sizeof(active_rules));
     extra_context = 0;
     atomic_store_explicit(&pairing_active, false, memory_order_relaxed);
+    atomic_store_explicit(&update_active, false, memory_order_relaxed);
 }
 
 static bool pick_valid(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
@@ -134,6 +136,8 @@ bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, ui
         return false;
     if (atomic_load_explicit(&pairing_active, memory_order_relaxed))
         context |= RGB_RULE_CONTEXT_PAIRING;
+    if (atomic_load_explicit(&update_active, memory_order_relaxed))
+        context |= RGB_RULE_CONTEXT_UPDATE;
     return pick_valid(&active_rules, context | extra_context, profile, group, rgb);
 }
 
@@ -155,4 +159,9 @@ uint32_t rgb_rules_get_context(void)
 void rgb_rules_set_pairing_active(bool active)
 {
     atomic_store_explicit(&pairing_active, active, memory_order_relaxed);
+}
+
+void rgb_rules_set_update_active(bool active)
+{
+    atomic_store_explicit(&update_active, active, memory_order_relaxed);
 }

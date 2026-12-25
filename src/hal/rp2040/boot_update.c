@@ -12,6 +12,9 @@
 #include "hal/rp2040/boot_layout.h"
 #include "hal/sys_hal.h"
 #include "utilities/crc32.h"
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+#include "devices/animations/rgb_rules.h"
+#endif
 
 // The reply leaves before the restart
 #define BOOT_UPDATE_RESTART_US          300000u
@@ -209,6 +212,11 @@ boot_update_status_t boot_update_data(uint32_t offset, const uint8_t *data, uint
 
 bool boot_update_task(uint64_t now_us)
 {
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    // This task owns the update state. Publish one atomic flag for the RGB
+    // frame; no LED work or record write occurs in the update path.
+    rgb_rules_set_update_active(_boot_update_state != BOOT_UPDATE_STATE_IDLE);
+#endif
     if ((_boot_update_state == BOOT_UPDATE_STATE_STAGED) && (now_us >= _boot_update_restart_at_us))
     {
         // The next boot opens the beacon (the bootloader leaves this request for the firmware)
