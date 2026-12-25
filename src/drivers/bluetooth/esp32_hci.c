@@ -4,6 +4,7 @@
 #include "drivers/bluetooth/esp32_hci.h"
 #include "drivers/bluetooth/esp32_battery.h"
 #include "drivers/bluetooth/hlink.h"
+#include "drivers/bluetooth/esp32_hci_command.h"
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -817,8 +818,6 @@ static bool _radio_fault_restart = false;
 // The stack may have no timeout on HCI commands, so one the controller never answers would hang it.
 // Answers normally take milliseconds; this also covers the ESP32 booting after a restart.
 #define HCI_COMMAND_TIMEOUT_US 3000000
-#define HCI_EVT_COMMAND_COMPLETE 0x0E
-#define HCI_EVT_COMMAND_STATUS   0x0F
 // Host Number Of Completed Packets (our flow control credits to the controller) never gets an answer
 #define HCI_OPCODE_HOST_NUM_COMPLETED_PACKETS 0x0C35
 static volatile bool _hci_command_pending = false;
@@ -889,7 +888,10 @@ static void _handle_packet(uint8_t channel, uint8_t *data, uint16_t len)
         break;
 
         case HLINK_CH_HCI_EVT:
-        if(len && (data[0] == HCI_EVT_COMMAND_COMPLETE || data[0] == HCI_EVT_COMMAND_STATUS))
+        // Only an answer to the oldest tracked command proves its watchdog
+        // can be disarmed. Other command responses may arrive while it waits.
+        if(_hci_command_pending &&
+           esp32_hci_command_answered(data, len, _hci_command_opcode))
             _hci_command_pending = false;
         // fall through
         case HLINK_CH_HCI_ACL:
