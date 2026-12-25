@@ -1,4 +1,5 @@
 #include "cores/core_xinput.h"
+#include "cores/core_xinput_output.h"
 
 #include <string.h>
 
@@ -28,71 +29,6 @@ static core_hid_device_t _xinput_hid_device = {
 short _core_xinput_scale_axis(int16_t input_axis)
 {   
     return CORE_XINPUT_CLAMP(input_axis * 16, INT16_MIN, INT16_MAX);
-}
-
-void _core_xinput_report_tunnel_cb(const uint8_t *data, uint16_t len)
-{
-    if(len<2) return;
-
-    uint8_t report_id = data[0];
-
-    if(report_id==0x00 && data[1]==0x08)
-    {
-        tp_evt_s rumble = {
-            .evt = TP_EVT_ERMRUMBLE,
-            .evt_ermrumble = {
-            .left=data[3], .right=data[4],
-            .leftbrake=!data[3]?true:false, .rightbrake=!data[4]?true:false
-        }};
-
-        transport_evt_cb(rumble);
-    }
-    else if (report_id==0x01 && data[1]==0x03)
-    {
-        tp_evt_s cevt = {
-            .evt = TP_EVT_CONNECTIONCHANGE,
-            .evt_connectionchange = {.connection=TP_CONNECTION_CONNECTED},
-        };
-
-        tp_evt_s evt = {
-            .evt = TP_EVT_PLAYERLED,
-            .evt_playernumber = {.player_number=0},
-        };
-        
-        switch(data[2])
-        {
-            // Off
-            case 0x00:
-            evt.evt_playernumber.player_number = 0;
-            break;
-
-            // Blink
-            case 0x01:
-            
-            // Rotating
-            case 0x0A:
-            // Blinking
-            case 0x0B:
-            // Slow Blinking
-            case 0x0C:
-            //Alternating
-            case 0x0D:
-
-            // 1-4 Flashes // On
-            case 0x02 ... 0x05:
-            cevt.evt_connectionchange.connection=TP_CONNECTION_DISCONNECTED;
-            transport_evt_cb(cevt);
-            break;
-
-            // P1 - P4
-            case 0x06 ... 0x09:
-            evt.evt_playernumber.player_number = data[2]-0x05;
-            transport_evt_cb(cevt);
-            transport_evt_cb(evt);
-            break;
-            
-        }
-    }
 }
 
 bool _core_xinput_get_generated_report(core_report_s *out)
