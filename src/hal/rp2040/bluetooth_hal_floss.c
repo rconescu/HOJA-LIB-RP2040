@@ -759,10 +759,10 @@ static bool _bt_hal_switch_resume_continue(void)
 {
     bool other_session = _pairing_mode || _cfg_hold || ble_config_active() ||
                          core_current_reportformat() != CORE_REPORTFORMAT_SWPRO || autodetect_pending();
-    bool paired = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO);
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
-    if (_host_last_valid)
-        paired = _bt_hal_host_last_paired();
+    bool paired = _host_last_valid && _bt_hal_host_last_paired();
+#else
+    bool paired = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO);
 #endif
     bool can_reconnect = paired && _bt_hal_switch_resume_power_ok();
     switch_reconnect_action_t action = switch_reconnect_action(time_us_32(), _switch_resume_started_us,
@@ -793,10 +793,10 @@ static void _bt_hal_switch_resume_tick(floss_timer_t *timer, void *arg)
 
 static bool _bt_hal_switch_resume_begin(void)
 {
-    bool paired = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO);
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
-    if (_host_last_valid)
-        paired = _bt_hal_host_last_paired();
+    bool paired = _host_last_valid && _bt_hal_host_last_paired();
+#else
+    bool paired = transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO);
 #endif
     if (core_current_reportformat() != CORE_REPORTFORMAT_SWPRO || _pairing_mode || _cfg_hold ||
         ble_config_active() || _shutdown_pending || autodetect_pending() ||
@@ -1702,14 +1702,6 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
     if (_host_sweeping)
     {
-        uint8_t connected_mac[6];
-        _bt_hal_addr_to_hoja(host, connected_mac);
-        if (_host_page_index < _host_page_count &&
-            memcmp(connected_mac, _host_pages[_host_page_index].host_mac, 6) == 0)
-        {
-            _host_last = _host_pages[_host_page_index];
-            _host_last_valid = true;
-        }
         floss_timer_stop(&_host_page_timer);
         _host_sweeping = false;
         _host_canceling = false;
@@ -1745,6 +1737,27 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
 
     uint8_t mac[6];
     _bt_hal_addr_to_hoja(host, mac);
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    // A late inbound connection can arrive while another host is being
+    // paged. Never carry that page's identity into link-loss reconnection.
+    memset(&_host_last, 0, sizeof(_host_last));
+    _host_last_valid = false;
+    if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+        const floss_bond_t *bond = floss_gap_bond_find(host);
+        if (bond)
+        {
+            uint8_t key[16];
+            console_hosts_s hosts;
+            const console_hosts_s *saved = console_hosts_load(&hosts) ? &hosts : NULL;
+            _bt_hal_reverse_bytes(bond->key.key, key, sizeof(key));
+            _host_last_valid = console_hosts_match_connected(
+                saved, gamepad_config->host_mac_switch, switchpair_config->link_key,
+                mac, key, &_host_last);
+            memset(key, 0, sizeof(key));
+        }
+    }
+#endif
 #if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL && \
     defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
     _active_switch_host_valid = core_current_reportformat() == CORE_REPORTFORMAT_SWPRO;
@@ -2557,7 +2570,11 @@ static void _bt_hal_config_hold(bool hold)
     if (hold)
     {
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
-        _bt_hal_host_auto_stop();
+        // A configuration beacon may coexist with gameplay. Preserve that
+        // link's verified reconnect host while only canceled startup pages
+        // need their sweep state discarded.
+        if (!_connected)
+            _bt_hal_host_auto_stop();
 #endif
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
         _bt_hal_switch_resume_stop();

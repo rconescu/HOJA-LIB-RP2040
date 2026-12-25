@@ -296,6 +296,36 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
     return count;
 }
 
+bool console_hosts_match_connected(const console_hosts_s *hosts,
+                                   const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
+                                   const uint8_t connected_mac[6], const uint8_t connected_key[16],
+                                   console_host_s *out)
+{
+    if (!out)
+        return false;
+    memset(out, 0, sizeof(*out));
+    if (!connected_mac || !connected_key ||
+        !_console_hosts_valid_bytes(connected_mac, 6) ||
+        !_console_hosts_valid_bytes(connected_key, 16))
+        return false;
+
+    console_host_s attempts[CONSOLE_HOSTS_ATTEMPTS_MAX];
+    const uint8_t count = console_hosts_plan_attempts(hosts, legacy_mac, legacy_key, attempts);
+    bool found = false;
+    for (uint8_t i = 0; i < count; ++i)
+    {
+        if (memcmp(attempts[i].host_mac, connected_mac, 6) == 0 &&
+            memcmp(attempts[i].link_key, connected_key, 16) == 0)
+        {
+            *out = attempts[i];
+            found = true;
+            break;
+        }
+    }
+    memset(attempts, 0, sizeof(attempts));
+    return found;
+}
+
 bool console_hosts_legacy_wake_allowed(const console_hosts_s *hosts,
                                        const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
                                        const uint8_t active_mac[6], const uint8_t active_key[16])

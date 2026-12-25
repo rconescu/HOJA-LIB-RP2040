@@ -99,6 +99,14 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
                                     const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
                                     console_host_s out[CONSOLE_HOSTS_ATTEMPTS_MAX]);
 
+// Resolve the host that actually connected, using its authenticated Classic
+// bond. A manual override accepts only its selected host. Unknown or changed
+// bonds never inherit an earlier host for link-loss reconnection.
+bool console_hosts_match_connected(const console_hosts_s *hosts,
+                                   const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
+                                   const uint8_t connected_mac[6], const uint8_t connected_key[16],
+                                   console_host_s *out);
+
 // The existing native Switch 2 wake pairing belongs to the manufacturer's
 // active Classic host. Until a separate native pairing can be associated with
 // each saved host, never send that wake while a different host was selected or
