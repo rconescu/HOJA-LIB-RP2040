@@ -290,6 +290,39 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
     return count;
 }
 
+bool console_hosts_legacy_wake_allowed(const console_hosts_s *hosts,
+                                       const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
+                                       const uint8_t active_mac[6], const uint8_t active_key[16])
+{
+    if (!legacy_mac || !legacy_key || !_console_hosts_valid_bytes(legacy_mac, 6) ||
+        !_console_hosts_valid_bytes(legacy_key, 16))
+        return false;
+
+    // A completed gameplay session is stronger evidence than a saved owner
+    // preference. A changed bond must not authorize the old wake identity.
+    if (active_mac || active_key)
+    {
+        if (!active_mac || !active_key ||
+            memcmp(active_mac, legacy_mac, 6) != 0 ||
+            memcmp(active_key, legacy_key, 16) != 0)
+            return false;
+    }
+
+    if (_console_hosts_valid(hosts) && hosts->selected != CONSOLE_HOSTS_AUTO)
+    {
+        console_host_s chosen[CONSOLE_HOSTS_ATTEMPTS_MAX];
+        bool allowed = console_hosts_plan_attempts(hosts, legacy_mac, legacy_key, chosen) == 1 &&
+                       memcmp(chosen[0].host_mac, legacy_mac, 6) == 0 &&
+                       memcmp(chosen[0].link_key, legacy_key, 16) == 0 &&
+                       chosen[0].console_type == CONSOLE_TYPE_SWITCH_2 &&
+                       chosen[0].wake == CONSOLE_WAKE_SWITCH_2 &&
+                       chosen[0].confirmation != CONSOLE_CONFIRM_NONE;
+        memset(chosen, 0, sizeof(chosen));
+        return allowed;
+    }
+    return true;
+}
+
 bool console_hosts_is_secondary_bond(const console_hosts_s *hosts,
                                      const uint8_t legacy_mac[6],
                                      const uint8_t connected_mac[6],

@@ -97,6 +97,14 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
                                     const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
                                     console_host_s out[CONSOLE_HOSTS_ATTEMPTS_MAX]);
 
+// The existing native Switch 2 wake pairing belongs to the manufacturer's
+// active Classic host. Until a separate native pairing can be associated with
+// each saved host, never send that wake while a different host was selected or
+// last connected. A null active pair means startup before a gameplay link.
+bool console_hosts_legacy_wake_allowed(const console_hosts_s *hosts,
+                                       const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
+                                       const uint8_t active_mac[6], const uint8_t active_key[16]);
+
 // A connected Classic address may be a secondary saved console. Only an
 // exact database MAC and link-key match may prevent it from replacing HHL's
 // legacy host slot. Missing, corrupt or changed bonds use the legacy path.

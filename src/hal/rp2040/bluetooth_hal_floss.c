@@ -420,6 +420,15 @@ static bool _send_pending = false;
 static floss_timer_t _reconnect_timer;
 static uint8_t _reconnect_tries = 0;
 
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL && \
+    defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+// Retain the last gameplay host across its HID disconnect. Native wake uses
+// one saved Switch 2 pairing and must never target it after another console
+// answered a Classic page.
+static uint8_t _active_switch_host_mac[6];
+static bool _active_switch_host_valid;
+#endif
+
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
 // Only a fresh explicit Switch-mode startup sweeps saved hosts. A dropped link
 // during Switch sleep retries the host that actually connected, never another
@@ -625,6 +634,11 @@ static void _bt_hal_wii_iac_handler(floss_timer_t *t, void *arg)
 
 static void _bt_hal_shutdown(void)
 {
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL && \
+    defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    _active_switch_host_valid = false;
+    memset(_active_switch_host_mac, 0, sizeof(_active_switch_host_mac));
+#endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
     rgb_rules_set_console_type(CONSOLE_TYPE_UNKNOWN);
 #endif
@@ -651,6 +665,31 @@ bool transport_bt_request_native_standby(void)
         !transport_bt_host_paired(CORE_REPORTFORMAT_SWPRO))
         return false;
 
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL
+    console_hosts_s hosts;
+    const console_hosts_s *saved = console_hosts_load(&hosts) ? &hosts : NULL;
+    const uint8_t *active_mac = NULL;
+    const uint8_t *active_key = NULL;
+    uint8_t key[16] = {0};
+    if (_active_switch_host_valid)
+    {
+        floss_addr_t addr;
+        _bt_hal_addr_from_hoja(_active_switch_host_mac, &addr);
+        const floss_bond_t *bond = floss_gap_bond_find(&addr);
+        if (!bond)
+            return false;
+        _bt_hal_reverse_bytes(bond->key.key, key, sizeof(key));
+        active_mac = _active_switch_host_mac;
+        active_key = key;
+    }
+    bool wake_matches_host = console_hosts_legacy_wake_allowed(
+        saved, gamepad_config->host_mac_switch, switchpair_config->link_key,
+        active_mac, active_key);
+    memset(key, 0, sizeof(key));
+    if (!wake_matches_host)
+        return false;
+#endif
+
     battery_status_s power = {0};
     battery_get_status(&power);
     fuelgauge_status_s gauge = fuelgauge_driver_get_status();
@@ -663,7 +702,9 @@ bool transport_bt_request_native_standby(void)
     transport_mode_mac(device_mac, CORE_REPORTFORMAT_SLIPPI);
     bool paired = ns2_pairing_store_load(device_mac, host_mac, ltk);
     memset(ltk, 0, sizeof(ltk));
-    if (!paired)
+    // The native record is bound to the console enrolled over USB. A later
+    // manufacturer re-pair may have replaced the Classic slot with Switch 1.
+    if (!paired || memcmp(host_mac, gamepad_config->host_mac_switch, sizeof(host_mac)) != 0)
         return false;
     _native_standby_pending = true;
     return true;
@@ -1704,6 +1745,14 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
 
     uint8_t mac[6];
     _bt_hal_addr_to_hoja(host, mac);
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL && \
+    defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    _active_switch_host_valid = core_current_reportformat() == CORE_REPORTFORMAT_SWPRO;
+    if (_active_switch_host_valid)
+        memcpy(_active_switch_host_mac, mac, sizeof(_active_switch_host_mac));
+    else
+        memset(_active_switch_host_mac, 0, sizeof(_active_switch_host_mac));
+#endif
     bool secondary = false;
 #if defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD
     if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
@@ -3105,6 +3154,11 @@ static void _bt_hal_timers_init(void)
 static bool _bt_hal_stack_start(const uint8_t *mac)
 {
     BOOT_TIMELINE(TL_STACK, 0);
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL && \
+    defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
+    _active_switch_host_valid = false;
+    memset(_active_switch_host_mac, 0, sizeof(_active_switch_host_mac));
+#endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
     rgb_rules_set_console_type(CONSOLE_TYPE_UNKNOWN);
 #endif
