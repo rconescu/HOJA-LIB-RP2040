@@ -58,6 +58,9 @@ uint32_t rgb_rules_get_context(void);
 // This volatile event does not write the saved rule record.
 void rgb_rules_set_pairing_active(bool active);
 void rgb_rules_set_update_active(bool active);
+// A detected radio transport fault may be displayed briefly during recovery.
+// This is volatile and does not alter the saved RGB rule record.
+void rgb_rules_set_fault_active(bool active);
 // From the Bluetooth session callback. Unknown/unconfirmed identities clear
 // both console bits; this never infers type from an address prefix.
 void rgb_rules_set_console_type(console_type_t type);

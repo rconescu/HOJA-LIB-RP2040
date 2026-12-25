@@ -36,6 +36,7 @@ static atomic_flag active_rules_lock = ATOMIC_FLAG_INIT;
 static uint32_t extra_context;
 static atomic_bool pairing_active;
 static atomic_bool update_active;
+static atomic_bool fault_active;
 static atomic_uint_fast32_t console_context;
 
 bool rgb_rules_valid(const rgb_rules_s *rules)
@@ -114,6 +115,7 @@ void rgb_rules_init(void)
     extra_context = 0;
     atomic_store_explicit(&pairing_active, false, memory_order_relaxed);
     atomic_store_explicit(&update_active, false, memory_order_relaxed);
+    atomic_store_explicit(&fault_active, false, memory_order_relaxed);
     atomic_store_explicit(&console_context, 0, memory_order_relaxed);
 }
 
@@ -157,6 +159,8 @@ bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, ui
         context |= RGB_RULE_CONTEXT_PAIRING;
     if (atomic_load_explicit(&update_active, memory_order_relaxed))
         context |= RGB_RULE_CONTEXT_UPDATE;
+    if (atomic_load_explicit(&fault_active, memory_order_relaxed))
+        context |= RGB_RULE_CONTEXT_FAULT;
     context |= (uint32_t)atomic_load_explicit(&console_context, memory_order_relaxed);
     bool picked = pick_valid(&active_rules, context | extra_context, profile, group, rgb);
     atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
@@ -190,6 +194,11 @@ void rgb_rules_set_pairing_active(bool active)
 void rgb_rules_set_update_active(bool active)
 {
     atomic_store_explicit(&update_active, active, memory_order_relaxed);
+}
+
+void rgb_rules_set_fault_active(bool active)
+{
+    atomic_store_explicit(&fault_active, active, memory_order_relaxed);
 }
 
 void rgb_rules_set_console_type(console_type_t type)

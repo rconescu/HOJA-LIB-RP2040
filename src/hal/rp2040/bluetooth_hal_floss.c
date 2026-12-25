@@ -3320,7 +3320,16 @@ static void _bt_hal_task(uint64_t timestamp)
     esp32_hci_backend_task(timestamp);
     // The ESP32 lost its links behind the stack's back: restart the stack, which opens the
     // transport with a fresh ESP32
-    if (esp32_hci_take_radio_fault())
+    bool radio_fault = esp32_hci_take_radio_fault();
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    // A short, bounded fault indication survives the stack restart. The RGB
+    // task reads only an atomic flag; radio recovery never performs LED work.
+    static uint64_t fault_until_us;
+    if (radio_fault)
+        fault_until_us = timestamp + 3000000ull;
+    rgb_rules_set_fault_active(timestamp < fault_until_us);
+#endif
+    if (radio_fault)
         _bt_hal_restart();
 #endif
 
