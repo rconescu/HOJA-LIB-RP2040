@@ -355,8 +355,16 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
             // mistaken for this read-only protocol version.
             if (size == 3 && data[1] == CONSOLE_HOSTS_CONFIG_VERSION)
             {
-                uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN];
-                if (console_hosts_config_reply(data[2], out))
+                uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN] = {0};
+                if (data[2] == CONSOLE_HOSTS_CONFIG_CAPTURE_STATUS)
+                {
+                    out[0] = CONSOLE_HOSTS_CONFIG_ID;
+                    out[1] = CONSOLE_HOSTS_CONFIG_VERSION;
+                    out[5] = CONSOLE_HOSTS_CONFIG_CAPTURE_STATUS;
+                    out[6] = (uint8_t)profiles_switch_pair_capture_status();
+                    webusb_send_bulk(out, sizeof(out));
+                }
+                else if (console_hosts_config_reply(data[2], out))
                     webusb_send_bulk(out, sizeof(out));
             }
         break;

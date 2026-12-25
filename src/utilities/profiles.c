@@ -117,6 +117,7 @@ static profiles_request_s _profiles_request;
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
 static bool _profiles_switch_capture_pending;
 static bool _profiles_switch_capture_ready;
+static profiles_pair_capture_status_t _profiles_switch_capture_status;
 #endif
 
 uint8_t profiles_active_index(void)
@@ -385,6 +386,7 @@ void profiles_init(void)
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
     _profiles_switch_capture_pending = false;
     _profiles_switch_capture_ready = false;
+    _profiles_switch_capture_status = PROFILES_PAIR_CAPTURE_IDLE;
 #endif
     _profiles_ready = record_hal_init();
     if (!_profiles_ready)
@@ -437,7 +439,18 @@ bool profiles_save(void)
 void profiles_queue_switch_pair_capture(void)
 {
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
-    _profiles_switch_capture_pending = true;
+    _profiles_switch_capture_pending = _profiles_ready;
+    _profiles_switch_capture_status = _profiles_ready ? PROFILES_PAIR_CAPTURE_QUEUED :
+                                                       PROFILES_PAIR_CAPTURE_STORAGE_UNAVAILABLE;
+#endif
+}
+
+profiles_pair_capture_status_t profiles_switch_pair_capture_status(void)
+{
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+    return _profiles_switch_capture_status;
+#else
+    return PROFILES_PAIR_CAPTURE_IDLE;
 #endif
 }
 
@@ -473,10 +486,12 @@ void profiles_task(uint64_t now_us)
     if (_profiles_switch_capture_ready && !_profiles_pending())
     {
         _profiles_switch_capture_ready = false;
-        if (gamepad_config && switchpair_config)
-            (void)console_hosts_remember_classic(gamepad_config->host_mac_switch,
-                                                 switchpair_config->link_key,
-                                                 _profiles_active);
+        bool saved = gamepad_config && switchpair_config &&
+                     console_hosts_remember_classic(gamepad_config->host_mac_switch,
+                                                    switchpair_config->link_key,
+                                                    _profiles_active);
+        _profiles_switch_capture_status = saved ? PROFILES_PAIR_CAPTURE_SAVED :
+                                                  PROFILES_PAIR_CAPTURE_FAILED;
         return;
     }
 #endif
@@ -493,6 +508,12 @@ void profiles_task(uint64_t now_us)
         case PROFILES_STEP_FAILED:
             if (++_profiles_tries >= PROFILES_WRITE_TRIES)
             {
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+                if (_profiles_switch_capture_pending || _profiles_switch_capture_ready)
+                    _profiles_switch_capture_status = PROFILES_PAIR_CAPTURE_HHL_SAVE_FAILED;
+                _profiles_switch_capture_pending = false;
+                _profiles_switch_capture_ready = false;
+#endif
                 _profiles_answer(false);
                 _profiles_answer_save(false);
             }

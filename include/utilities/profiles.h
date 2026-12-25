@@ -58,6 +58,15 @@ void profiles_task(uint64_t now_us);
 // GCU opt-in: remember the HHL Switch pair in ID 5 after its global record
 // has been written by profiles_task. Never write ID 5 from a USB/HCI callback.
 void profiles_queue_switch_pair_capture(void);
+typedef enum {
+    PROFILES_PAIR_CAPTURE_IDLE = 0,
+    PROFILES_PAIR_CAPTURE_QUEUED = 1,
+    PROFILES_PAIR_CAPTURE_SAVED = 2,
+    PROFILES_PAIR_CAPTURE_FAILED = 3,
+    PROFILES_PAIR_CAPTURE_HHL_SAVE_FAILED = 4,
+    PROFILES_PAIR_CAPTURE_STORAGE_UNAVAILABLE = 5,
+} profiles_pair_capture_status_t;
+profiles_pair_capture_status_t profiles_switch_pair_capture_status(void);
 
 // WEBUSB_ID_PROFILE, from the task loop's core (as every WebUSB transport calls it). INFO is
 // answered here; the others from profiles_task.

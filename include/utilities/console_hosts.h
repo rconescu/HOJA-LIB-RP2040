@@ -105,6 +105,7 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
 #define CONSOLE_HOSTS_CONFIG_ID 0xB1u
 #define CONSOLE_HOSTS_CONFIG_VERSION 1u
 #define CONSOLE_HOSTS_CONFIG_HEADER_ONLY 0xFFu
+#define CONSOLE_HOSTS_CONFIG_CAPTURE_STATUS 0xFEu
 #define CONSOLE_HOSTS_CONFIG_REPLY_LEN 17u
 bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN]);
 
