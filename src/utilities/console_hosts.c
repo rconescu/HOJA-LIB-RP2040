@@ -289,6 +289,20 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
     return count;
 }
 
+bool console_hosts_is_secondary_bond(const console_hosts_s *hosts,
+                                     const uint8_t legacy_mac[6],
+                                     const uint8_t connected_mac[6],
+                                     const uint8_t connected_key[16])
+{
+    if (!_console_hosts_valid(hosts) || !connected_mac || !connected_key ||
+        !_console_hosts_valid_bytes(connected_mac, 6) ||
+        !_console_hosts_valid_bytes(connected_key, 16) ||
+        (legacy_mac && memcmp(legacy_mac, connected_mac, 6) == 0))
+        return false;
+    int index = _console_hosts_find(hosts, connected_mac);
+    return index >= 0 && memcmp(hosts->hosts[index].link_key, connected_key, 16) == 0;
+}
+
 bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_REPLY_LEN])
 {
     if (!out)

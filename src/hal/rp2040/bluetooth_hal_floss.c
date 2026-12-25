@@ -38,7 +38,8 @@
 #include "utilities/tasks.h"
 #include "utilities/sysmon.h"
 #include "devices/rgb.h"
-#if defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC
+#if (defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC) || \
+    (defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD)
 #include "utilities/console_hosts.h"
 #endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
@@ -1479,7 +1480,22 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
 
     uint8_t mac[6];
     _bt_hal_addr_to_hoja(host, mac);
-    if (memcmp(mac, addr_location, 6))
+    bool secondary = false;
+#if defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD
+    if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+        console_hosts_s hosts;
+        const floss_bond_t *bond = floss_gap_bond_find(host);
+        if (bond && console_hosts_load(&hosts))
+        {
+            uint8_t key[16];
+            _bt_hal_reverse_bytes(bond->key.key, key, sizeof(key));
+            secondary = console_hosts_is_secondary_bond(&hosts, addr_location, mac, key);
+            memset(key, 0, sizeof(key));
+        }
+    }
+#endif
+    if (!secondary && memcmp(mac, addr_location, 6))
     {
         // New address, save
         memcpy(addr_location, mac, 6);

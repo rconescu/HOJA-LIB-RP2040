@@ -97,6 +97,14 @@ uint8_t console_hosts_plan_attempts(const console_hosts_s *hosts,
                                     const uint8_t legacy_mac[6], const uint8_t legacy_key[16],
                                     console_host_s out[CONSOLE_HOSTS_ATTEMPTS_MAX]);
 
+// A connected Classic address may be a secondary saved console. Only an
+// exact database MAC and link-key match may prevent it from replacing HHL's
+// legacy host slot. Missing, corrupt or changed bonds use the legacy path.
+bool console_hosts_is_secondary_bond(const console_hosts_s *hosts,
+                                     const uint8_t legacy_mac[6],
+                                     const uint8_t connected_mac[6],
+                                     const uint8_t connected_key[16]);
+
 // Read-only version 1 configuration reply. Request: [0xB1, 1, index], where
 // index 0xFF requests only the header. Reply is 17 bytes, zero padded:
 // [id, version, status, count, selected, index, MAC(6), type, wake, profile,
