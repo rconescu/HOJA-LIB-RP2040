@@ -41,8 +41,12 @@
 #if (defined(HOJA_GCU_R4K_HOST_FORGET_SYNC) && HOJA_GCU_R4K_HOST_FORGET_SYNC) || \
     (defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD) || \
     (defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL) || \
-    (defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES)
+    (defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES) || \
+    (defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE)
 #include "utilities/console_hosts.h"
+#endif
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+#include "utilities/profiles.h"
 #endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
 #include "devices/animations/rgb_rules.h"
@@ -1735,6 +1739,27 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
     }
     rgb_rules_set_console_type(confirmed_type);
 #endif
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    // A new session supersedes any previous profile request. Only an exact
+    // saved and explicitly confirmed Classic bond may associate a profile.
+    profiles_cancel_host_profile();
+    if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+        console_hosts_s known;
+        const floss_bond_t *bond = floss_gap_bond_find(host);
+        if (bond && console_hosts_load(&known))
+        {
+            uint8_t key[16];
+            uint8_t profile;
+            _bt_hal_reverse_bytes(bond->key.key, key, sizeof(key));
+            if (console_hosts_confirmed_profile_for_bond(
+                    &known, gamepad_config->host_mac_switch, switchpair_config->link_key,
+                    mac, key, &profile))
+                profiles_queue_host_profile(profile);
+            memset(key, 0, sizeof(key));
+        }
+    }
+#endif
     if (!secondary && memcmp(mac, addr_location, 6))
     {
         // New address, save
@@ -1763,6 +1788,9 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
 // host closed the channels, the link may still be up) or when the link drops.
 static void _bt_hal_session_closed(void)
 {
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    profiles_cancel_host_profile();
+#endif
     if (!_connected)
         return;
 

@@ -2,7 +2,8 @@
 
 #include <stddef.h>
 #include <string.h>
-#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+#if (defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE) || \
+    (defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE)
 #include <stdatomic.h>
 #endif
 
@@ -76,6 +77,8 @@ typedef struct
 typedef struct
 {
     bool waiting;                    // Not answered yet
+    bool automatic;                  // Connection-owned switch: never answer an app
+    uint32_t host_epoch;             // Reject a link that ended before apply
     profiles_op_t op;
     uint8_t profile;
     uint8_t source;                  // COPY's source, else the profile itself
@@ -124,6 +127,11 @@ static uint8_t _profiles_tries = 0; // Failed writes in a row
 static bool _profiles_upgrade_global = false;
 static uint8_t _profiles_upgrade_mask = 0;
 static profiles_request_s _profiles_request;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+// High bits are a connection epoch, low byte is profile+1 or zero. A single
+// atomic word prevents a disconnect from erasing a newer host's request.
+static atomic_uint _profiles_host_request;
+#endif
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
 static atomic_bool _profiles_switch_capture_pending;
 static bool _profiles_switch_capture_ready;
@@ -263,9 +271,10 @@ static void _profiles_reply(profiles_op_t op, uint8_t profile, bool done)
 static void _profiles_answer(bool done)
 {
     profiles_request_s *r = &_profiles_request;
-    if (!r->waiting)
+    if (!r->waiting && !r->automatic)
         return;
-    _profiles_reply(r->op, r->profile, done);
+    if (r->waiting)
+        _profiles_reply(r->op, r->profile, done);
     memset(r, 0, sizeof(*r));
 }
 
@@ -324,6 +333,12 @@ static bool _profiles_request_set(profiles_op_t op, uint8_t profile, const uint8
 static bool _profiles_request_apply(void)
 {
     profiles_request_s *r = &_profiles_request;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    if (r->automatic &&
+        (atomic_load_explicit(&_profiles_host_request, memory_order_acquire) & ~0xffu) !=
+            r->host_epoch)
+        return false; // Disconnected or a different host connected before apply.
+#endif
     const profile_s *p = _profiles_stored(r->source);
     if (!p)
         return false;
@@ -393,6 +408,9 @@ static bool _profiles_write_upgraded(uint8_t profile)
 
 void profiles_init(void)
 {
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    atomic_store_explicit(&_profiles_host_request, 0u, memory_order_relaxed);
+#endif
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
     _profiles_switch_capture_pending = false;
     _profiles_switch_capture_ready = false;
@@ -444,6 +462,34 @@ bool profiles_save(void)
     _profiles_global_dirty = true;
     _profiles_tries = 0;
     return true;
+}
+
+void profiles_queue_host_profile(uint8_t profile)
+{
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    if (profile >= PROFILES_COUNT)
+        return;
+    unsigned prior = atomic_load_explicit(&_profiles_host_request, memory_order_relaxed);
+    unsigned next;
+    do {
+        next = ((prior + 0x100u) & ~0xffu) | (profile + 1u);
+    } while (!atomic_compare_exchange_weak_explicit(&_profiles_host_request, &prior, next,
+                                                     memory_order_release, memory_order_relaxed));
+#else
+    (void)profile;
+#endif
+}
+
+void profiles_cancel_host_profile(void)
+{
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    unsigned prior = atomic_load_explicit(&_profiles_host_request, memory_order_relaxed);
+    unsigned next;
+    do {
+        next = (prior + 0x100u) & ~0xffu;
+    } while (!atomic_compare_exchange_weak_explicit(&_profiles_host_request, &prior, next,
+                                                     memory_order_release, memory_order_relaxed));
+#endif
 }
 
 void profiles_queue_switch_pair_capture(void)
@@ -503,6 +549,34 @@ void profiles_task(uint64_t now_us)
 #endif
         return;
     }
+
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    if (!_profiles_request.waiting && !_profiles_request.automatic && !_profiles_pending()
+#if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
+        && !_profiles_switch_capture_ready
+#endif
+    )
+    {
+        unsigned prior = atomic_load_explicit(&_profiles_host_request, memory_order_acquire);
+        while ((prior & 0xffu) != 0)
+        {
+            const unsigned consumed = prior & ~0xffu;
+            if (atomic_compare_exchange_weak_explicit(&_profiles_host_request, &prior, consumed,
+                                                       memory_order_acq_rel, memory_order_acquire))
+            {
+                const uint8_t target = (uint8_t)((prior & 0xffu) - 1u);
+                if (target < PROFILES_COUNT && target != _profiles_active &&
+                    _profiles_request_set(PROFILES_OP_SWITCH, target, NULL, 0))
+                {
+                    _profiles_request.waiting = false;
+                    _profiles_request.automatic = true;
+                    _profiles_request.host_epoch = consumed;
+                }
+                break;
+            }
+        }
+    }
+#endif
 
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
     // Write at most one record in a task run. The HHL global settings record
@@ -600,7 +674,8 @@ void profiles_webusb(const uint8_t *data, uint32_t size)
     {
         if (op == PROFILES_OP_INFO)
             done = true;
-        else if (!_profiles_request.waiting && _profiles_request_set(op, profile, data, size))
+        else if (!_profiles_request.waiting && !_profiles_request.automatic &&
+                 _profiles_request_set(op, profile, data, size))
             return; // Answered from the task once stored
     }
     _profiles_reply(op, profile, done);

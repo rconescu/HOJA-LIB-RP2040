@@ -45,6 +45,11 @@ void profiles_init(void);
 // The current settings profile, for optional per-profile features.
 uint8_t profiles_active_index(void);
 
+// Optional GCU handoff from a confirmed Classic connection. The callback never
+// writes flash or changes live settings; profiles_task applies the request.
+void profiles_queue_host_profile(uint8_t profile);
+void profiles_cancel_host_profile(void);
+
 // settings_commit_blocks: true when the profiles store took the save (the global record and the
 // active profile are written from the task)
 bool profiles_save(void);
