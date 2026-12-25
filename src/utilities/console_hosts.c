@@ -5,6 +5,7 @@
 #include "hal/record_hal.h"
 #include "utilities/profiles.h"
 #if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+#include <stdatomic.h>
 #include "usb/webusb.h"
 #endif
 
@@ -341,8 +342,9 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
 }
 
 #if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
+enum { CONTROL_IDLE, CONTROL_WRITING, CONTROL_QUEUED, CONTROL_PROCESSING };
 static struct {
-    bool pending;
+    atomic_uint state;
     uint8_t op;
     uint8_t index;
     uint8_t value;
@@ -376,22 +378,26 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
         _console_hosts_control_reply(op, index, 1, sink);
         return;
     }
-    if (control.pending)
+    unsigned expected = CONTROL_IDLE;
+    if (!atomic_compare_exchange_strong_explicit(&control.state, &expected, CONTROL_WRITING,
+                                                  memory_order_acq_rel, memory_order_acquire))
     {
         _console_hosts_control_reply(op, index, 2, sink);
         return;
     }
-    control.pending = true;
     control.op = op;
     control.index = index;
     control.value = size > 4 ? data[4] : 0;
     control.wake = size > 5 ? data[5] : 0;
     control.sink = sink;
+    atomic_store_explicit(&control.state, CONTROL_QUEUED, memory_order_release);
 }
 
 void console_hosts_control_task(void)
 {
-    if (!control.pending)
+    unsigned expected = CONTROL_QUEUED;
+    if (!atomic_compare_exchange_strong_explicit(&control.state, &expected, CONTROL_PROCESSING,
+                                                  memory_order_acq_rel, memory_order_acquire))
         return;
     const uint8_t op = control.op;
     const uint8_t index = control.index;
@@ -423,15 +429,20 @@ void console_hosts_control_task(void)
 
     if (!status && !console_hosts_save(&db))
         status = 3;
-    control.pending = false;
+    atomic_store_explicit(&control.state, CONTROL_IDLE, memory_order_release);
     _console_hosts_control_reply(op, index, status, sink);
 }
 
 void console_hosts_control_fail_pending(void)
 {
-    if (!control.pending)
+    unsigned expected = CONTROL_QUEUED;
+    if (!atomic_compare_exchange_strong_explicit(&control.state, &expected, CONTROL_PROCESSING,
+                                                  memory_order_acq_rel, memory_order_acquire))
         return;
-    control.pending = false;
-    _console_hosts_control_reply(control.op, control.index, 3, control.sink);
+    const uint8_t op = control.op;
+    const uint8_t index = control.index;
+    const webusb_sink_s *sink = control.sink;
+    atomic_store_explicit(&control.state, CONTROL_IDLE, memory_order_release);
+    _console_hosts_control_reply(op, index, 3, sink);
 }
 #endif
