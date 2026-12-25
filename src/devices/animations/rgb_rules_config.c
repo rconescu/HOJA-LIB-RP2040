@@ -37,7 +37,10 @@ void rgb_rules_config_command(const uint8_t *data, uint32_t size)
           (op == RGB_RULES_CONFIG_RULE && size == 4 && index < RGB_RULES_MAX) ||
           (op == RGB_RULES_CONFIG_PUT && size == 20 && index < RGB_RULES_MAX) ||
           (op == RGB_RULES_CONFIG_DELETE && size == 4 && index < RGB_RULES_MAX) ||
-          (op == RGB_RULES_CONFIG_CLEAR && size == 3)))
+          (op == RGB_RULES_CONFIG_CLEAR && size == 3) ||
+          (op == RGB_RULES_CONFIG_THRESHOLD_READ && size == 3) ||
+          (op == RGB_RULES_CONFIG_THRESHOLD_SET && size == 4 &&
+           index >= RGB_RULES_LOW_BATTERY_MIN && index <= RGB_RULES_LOW_BATTERY_MAX)))
     {
         reply(op, STATUS_INVALID, index, sink);
         return;
@@ -104,7 +107,7 @@ bool rgb_rules_config_task(void)
     const uint8_t index = pending.index;
     const rgb_rule_s rule = pending.rule;
     const webusb_sink_s *sink = pending.sink;
-    rgb_rules_s rules = {0};
+    rgb_rules_s rules = {.low_battery_percent = RGB_RULES_LOW_BATTERY_DEFAULT};
     uint8_t status = STATUS_OK;
     uint32_t length = 0;
     const bool has_record = record_hal_find(RECORD_HAL_ID_RGB_RULES, &length) != NULL;
@@ -127,6 +130,8 @@ bool rgb_rules_config_task(void)
         else
             send_rule(&rules.rules[index], index, sink);
     }
+    else if (status == STATUS_OK && op == RGB_RULES_CONFIG_THRESHOLD_READ)
+        reply(op, STATUS_OK, rgb_rules_low_battery_percent(&rules), sink);
     else if (status == STATUS_OK)
     {
         if (op == RGB_RULES_CONFIG_PUT)
@@ -151,13 +156,16 @@ bool rgb_rules_config_task(void)
                 rules.count--;
             }
         }
+        else if (op == RGB_RULES_CONFIG_THRESHOLD_SET)
+            rules.low_battery_percent = index;
         else
             rules.count = 0;
         if (!status && !rgb_rules_save(&rules))
             status = STATUS_STORE_FAILED;
     }
     atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
-    if (status || (op != RGB_RULES_CONFIG_HEADER && op != RGB_RULES_CONFIG_RULE))
+    if (status || (op != RGB_RULES_CONFIG_HEADER && op != RGB_RULES_CONFIG_RULE &&
+                   op != RGB_RULES_CONFIG_THRESHOLD_READ))
         reply(op, status, index, sink);
     return true;
 }

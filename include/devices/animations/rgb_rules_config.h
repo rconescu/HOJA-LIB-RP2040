@@ -13,6 +13,8 @@
 #define RGB_RULES_CONFIG_PUT 2u
 #define RGB_RULES_CONFIG_DELETE 3u
 #define RGB_RULES_CONFIG_CLEAR 4u
+#define RGB_RULES_CONFIG_THRESHOLD_READ 5u
+#define RGB_RULES_CONFIG_THRESHOLD_SET 6u
 
 void rgb_rules_config_command(const uint8_t *data, uint32_t size);
 bool rgb_rules_config_task(void);

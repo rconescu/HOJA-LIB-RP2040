@@ -475,7 +475,7 @@ static bool _anm_auto_hold(void)
 }
 
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
-static uint32_t _anm_rules_context(void)
+static uint32_t _anm_rules_context(uint8_t low_battery_percent)
 {
     uint32_t context = 0;
     if (transport_current_connection() == TP_CONNSTAT_CONNECTED)
@@ -491,7 +491,7 @@ static uint32_t _anm_rules_context(void)
         context |= RGB_RULE_CONTEXT_EXTERNAL_POWER;
     fuelgauge_status_s gauge = {0};
     fuelgauge_get_status(&gauge); // Cached snapshot; no ADC read on the RGB task.
-    if (gauge.connected && gauge.percent <= 20)
+    if (gauge.connected && gauge.percent <= low_battery_percent)
         context |= RGB_RULE_CONTEXT_BATTERY_LOW;
     return context;
 }
@@ -514,7 +514,8 @@ static void _anm_rules_apply(rgb_s *output)
                 protected_led[index] = true;
         }
     }
-    const uint32_t context = rgb_rules_live_context(_anm_rules_context());
+    const uint32_t context = rgb_rules_live_context(
+        _anm_rules_context(rgb_rules_low_battery_percent(&rules)));
     const uint8_t profile = profiles_active_index();
     for (uint8_t group = 0; group < rgb_group_count; ++group) {
         uint32_t color;

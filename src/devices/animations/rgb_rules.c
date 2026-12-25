@@ -7,7 +7,7 @@
 #include "utilities/profiles.h"
 
 #define RGB_RULES_MAGIC 0x4c555252u // RRUL, little endian
-#define RGB_RULES_VERSION 1u
+#define RGB_RULES_VERSION 2u
 #define RGB_RULES_GROUP_LIMIT 32u // RGB_MAX_GROUPS in driver_define_helper.h
 
 typedef struct {
@@ -41,7 +41,10 @@ static atomic_uint_fast32_t console_context;
 
 bool rgb_rules_valid(const rgb_rules_s *rules)
 {
-    if (!rules || rules->count > RGB_RULES_MAX)
+    if (!rules || rules->count > RGB_RULES_MAX ||
+        (rules->low_battery_percent &&
+         (rules->low_battery_percent < RGB_RULES_LOW_BATTERY_MIN ||
+          rules->low_battery_percent > RGB_RULES_LOW_BATTERY_MAX)))
         return false;
     for (uint8_t i = 0; i < rules->count; ++i) {
         const rgb_rule_s *rule = &rules->rules[i];
@@ -55,6 +58,12 @@ bool rgb_rules_valid(const rgb_rules_s *rules)
     return true;
 }
 
+uint8_t rgb_rules_low_battery_percent(const rgb_rules_s *rules)
+{
+    return rules && rules->low_battery_percent ? rules->low_battery_percent :
+                                                 RGB_RULES_LOW_BATTERY_DEFAULT;
+}
+
 bool rgb_rules_load(rgb_rules_s *out)
 {
     if (!out)
@@ -65,9 +74,18 @@ bool rgb_rules_load(rgb_rules_s *out)
         return false;
     rgb_rules_record_s record;
     memcpy(&record, stored, sizeof(record));
-    if (record.magic != RGB_RULES_MAGIC || record.version != RGB_RULES_VERSION || record.reserved)
+    if (record.magic != RGB_RULES_MAGIC ||
+        (record.version != 1u && record.version != RGB_RULES_VERSION) ||
+        (record.version == 1u && record.reserved) ||
+        (record.version == RGB_RULES_VERSION &&
+         (record.reserved < RGB_RULES_LOW_BATTERY_MIN ||
+          record.reserved > RGB_RULES_LOW_BATTERY_MAX)))
         return false;
-    rgb_rules_s candidate = {.count = record.count};
+    rgb_rules_s candidate = {
+        .count = record.count,
+        .low_battery_percent = record.version == 1u ? RGB_RULES_LOW_BATTERY_DEFAULT :
+                                                       record.reserved,
+    };
     memcpy(candidate.rules, record.rules, sizeof(candidate.rules));
     if (!rgb_rules_valid(&candidate))
         return false;
@@ -83,6 +101,7 @@ bool rgb_rules_save(const rgb_rules_s *rules)
         .magic = RGB_RULES_MAGIC,
         .version = RGB_RULES_VERSION,
         .count = rules->count,
+        .reserved = rgb_rules_low_battery_percent(rules),
     };
     memcpy(record.rules, rules->rules, rules->count * sizeof(rgb_rule_s));
     uint32_t size = 0;
@@ -90,6 +109,7 @@ bool rgb_rules_save(const rgb_rules_s *rules)
     if (stored && size == sizeof(record) && memcmp(stored, &record, size) == 0) {
         while (atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire)) {}
         active_rules = *rules;
+        active_rules.low_battery_percent = record.reserved;
         atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
         return true;
     }
@@ -98,6 +118,7 @@ bool rgb_rules_save(const rgb_rules_s *rules)
         return false;
     while (atomic_flag_test_and_set_explicit(&active_rules_lock, memory_order_acquire)) {}
     active_rules = *rules;
+    active_rules.low_battery_percent = record.reserved;
     atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
     return true;
 }
@@ -110,7 +131,10 @@ void rgb_rules_init(void)
     if (found)
         active_rules = loaded;
     else
+    {
         memset(&active_rules, 0, sizeof(active_rules));
+        active_rules.low_battery_percent = RGB_RULES_LOW_BATTERY_DEFAULT;
+    }
     atomic_flag_clear_explicit(&active_rules_lock, memory_order_release);
     extra_context = 0;
     atomic_store_explicit(&pairing_active, false, memory_order_relaxed);

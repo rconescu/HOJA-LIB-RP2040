@@ -6,6 +6,9 @@
 #include "utilities/console_hosts.h"
 
 #define RGB_RULES_MAX 12u
+#define RGB_RULES_LOW_BATTERY_DEFAULT 20u
+#define RGB_RULES_LOW_BATTERY_MIN 5u
+#define RGB_RULES_LOW_BATTERY_MAX 50u
 #define RGB_RULE_ALL_GROUPS 0xffu
 #define RGB_RULE_CONTEXT_CONNECTED      (1u << 0)
 #define RGB_RULE_CONTEXT_BLUETOOTH      (1u << 1)
@@ -32,8 +35,13 @@ typedef struct {
 
 typedef struct {
     uint8_t count;
+    // Zero in a source-initialized rule set means the legacy 20% default.
+    // This controls lighting only, never low-voltage shutdown.
+    uint8_t low_battery_percent;
     rgb_rule_s rules[RGB_RULES_MAX];
 } rgb_rules_s;
+
+uint8_t rgb_rules_low_battery_percent(const rgb_rules_s *rules);
 
 // Optional, versioned record ID 8. Missing/corrupt data results in no rules; save is explicit
 // and must run in the configuration task, never in the animation or input task.
