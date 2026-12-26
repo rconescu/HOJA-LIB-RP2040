@@ -1083,6 +1083,12 @@ static void _bt_hal_try_send(void)
 {
     if (!_send_pending || !_connected)
         return;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    // The HID callback may run before the settings task has applied this
+    // exact host's profile. Keep the pending report fresh while it catches up.
+    if (profiles_host_handoff_state() == PROFILES_HOST_HANDOFF_PENDING)
+        return;
+#endif
 
     if (!floss_hid_can_send_now())
     {

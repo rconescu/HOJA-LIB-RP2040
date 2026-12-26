@@ -6,6 +6,9 @@
 #include <string.h>
 
 #include "hal/record_hal.h"
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+#include "utilities/profiles.h"
+#endif
 
 #define TURBO_RECORD_MAGIC 0x42525554u // TURB, little endian
 #define TURBO_RECORD_VERSION 1u
@@ -121,6 +124,15 @@ void turbo_runtime_apply(uint8_t core, uint8_t profile, bool connected, uint64_t
     if (!mapped || core >= 2)
         return;
     turbo_state_s *state = &states[core];
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    // Do not carry an automated phase from the previous console through a
+    // pending or failed profile handoff. Physical face input passes through.
+    if (profiles_host_handoff_state() != PROFILES_HOST_HANDOFF_READY)
+    {
+        turbo_reset(state);
+        return;
+    }
+#endif
     const uint32_t current = atomic_load_explicit(&generation, memory_order_seq_cst);
     if (current & 1u)
     {

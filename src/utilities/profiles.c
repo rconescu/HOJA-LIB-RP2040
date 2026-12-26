@@ -162,6 +162,11 @@ static uint32_t _profiles_restore_tick;
 // High bits are a connection epoch, low byte is profile+1 or zero. A single
 // atomic word prevents a disconnect from erasing a newer host's request.
 static atomic_uint _profiles_host_request;
+// The task publishes READY only after the requested live settings are fully
+// applied. An epoch mismatch means a newer connection has not been handled.
+static atomic_uint _profiles_host_result;
+// A zero-target request may be either consumed (still applying) or canceled.
+static atomic_uint _profiles_host_canceled_epoch;
 static atomic_uint _profiles_manual_active;
 #endif
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
@@ -409,6 +414,12 @@ static bool _profiles_request_apply(void)
         // A copy into the active profile is stored from what is now live, under its own name
         _profiles_dirty_mask |= (uint8_t)(1u << _profiles_active);
     }
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    if (r->automatic)
+        atomic_store_explicit(&_profiles_host_result,
+                              r->host_epoch | PROFILES_HOST_HANDOFF_READY,
+                              memory_order_release);
+#endif
     return true;
 }
 
@@ -533,6 +544,9 @@ void profiles_init(void)
 #endif
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
     atomic_store_explicit(&_profiles_host_request, 0u, memory_order_relaxed);
+    atomic_store_explicit(&_profiles_host_result, PROFILES_HOST_HANDOFF_READY,
+                          memory_order_relaxed);
+    atomic_store_explicit(&_profiles_host_canceled_epoch, 0u, memory_order_relaxed);
 #endif
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
     _profiles_switch_capture_pending = false;
@@ -623,6 +637,31 @@ void profiles_cancel_host_profile(void)
         next = (prior + 0x100u) & ~0xffu;
     } while (!atomic_compare_exchange_weak_explicit(&_profiles_host_request, &prior, next,
                                                      memory_order_release, memory_order_relaxed));
+    atomic_store_explicit(&_profiles_host_canceled_epoch, next, memory_order_release);
+#endif
+}
+
+profiles_host_handoff_state_t profiles_host_handoff_state(void)
+{
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    const unsigned request = atomic_load_explicit(&_profiles_host_request,
+                                                  memory_order_acquire);
+    // Consumption also clears the low byte while the task applies a profile.
+    // Release only a zero-target epoch explicitly canceled by disconnect.
+    if (!(request & 0xffu) &&
+        atomic_load_explicit(&_profiles_host_canceled_epoch,
+                             memory_order_acquire) == request)
+        return PROFILES_HOST_HANDOFF_READY;
+    const unsigned result = atomic_load_explicit(&_profiles_host_result,
+                                                 memory_order_acquire);
+    if ((request & ~0xffu) != (result & ~0xffu))
+        return PROFILES_HOST_HANDOFF_PENDING;
+    if ((result & 0xffu) == PROFILES_HOST_HANDOFF_FAILED)
+        return PROFILES_HOST_HANDOFF_FAILED;
+    return (request & 0xffu) ? PROFILES_HOST_HANDOFF_PENDING :
+                              PROFILES_HOST_HANDOFF_READY;
+#else
+    return PROFILES_HOST_HANDOFF_READY;
 #endif
 }
 
@@ -670,6 +709,19 @@ static void _profiles_answer_save(bool done)
 void profiles_task(uint64_t now_us)
 {
     (void)now_us;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    // A later connection may retry after a previous storage failure. Only
+    // this settings-core task changes the non-atomic write retry counter.
+    if (_profiles_tries >= PROFILES_WRITE_TRIES)
+    {
+        const unsigned request = atomic_load_explicit(&_profiles_host_request,
+                                                      memory_order_acquire);
+        const unsigned result = atomic_load_explicit(&_profiles_host_result,
+                                                     memory_order_acquire);
+        if ((request & ~0xffu) != (result & ~0xffu) && (request & 0xffu))
+            _profiles_tries = 0;
+    }
+#endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
     ++_profiles_restore_tick;
     if (_profiles_restore.state != RESTORE_IDLE &&
@@ -678,6 +730,17 @@ void profiles_task(uint64_t now_us)
 #endif
     if (!_profiles_ready || (_profiles_tries >= PROFILES_WRITE_TRIES))
     {
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+        if (!_profiles_ready)
+        {
+            const unsigned request = atomic_load_explicit(&_profiles_host_request,
+                                                          memory_order_acquire);
+            if (request & 0xffu)
+                atomic_store_explicit(&_profiles_host_result,
+                                      (request & ~0xffu) | PROFILES_HOST_HANDOFF_FAILED,
+                                      memory_order_release);
+        }
+#endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
         if (_profiles_restore.state == RESTORE_QUEUED)
         {
@@ -727,6 +790,14 @@ void profiles_task(uint64_t now_us)
                     _profiles_request.automatic = true;
                     _profiles_request.host_epoch = consumed;
                 }
+                else if (target == _profiles_active)
+                    atomic_store_explicit(&_profiles_host_result,
+                                          consumed | PROFILES_HOST_HANDOFF_READY,
+                                          memory_order_release);
+                else
+                    atomic_store_explicit(&_profiles_host_result,
+                                          consumed | PROFILES_HOST_HANDOFF_FAILED,
+                                          memory_order_release);
                 break;
             }
         }
@@ -752,6 +823,12 @@ void profiles_task(uint64_t now_us)
     if (_profiles_request.apply && !_profiles_dirty_mask && !_profiles_upgrade_global && !_profiles_upgrade_mask &&
         !_profiles_request_apply())
     {
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+        if (_profiles_request.automatic)
+            atomic_store_explicit(&_profiles_host_result,
+                                  _profiles_request.host_epoch | PROFILES_HOST_HANDOFF_FAILED,
+                                  memory_order_release);
+#endif
         _profiles_answer(false);
         return;
     }
@@ -762,6 +839,13 @@ void profiles_task(uint64_t now_us)
         case PROFILES_STEP_FAILED:
             if (++_profiles_tries >= PROFILES_WRITE_TRIES)
             {
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+                const unsigned request = atomic_load_explicit(&_profiles_host_request,
+                                                              memory_order_acquire);
+                atomic_store_explicit(&_profiles_host_result,
+                                      (request & ~0xffu) | PROFILES_HOST_HANDOFF_FAILED,
+                                      memory_order_release);
+#endif
 #if defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE
                 if (_profiles_switch_capture_pending || _profiles_switch_capture_ready)
                     _profiles_switch_capture_status = PROFILES_PAIR_CAPTURE_HHL_SAVE_FAILED;

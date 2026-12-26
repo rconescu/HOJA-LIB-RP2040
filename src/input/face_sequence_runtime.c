@@ -5,6 +5,9 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "hal/record_hal.h"
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+#include "utilities/profiles.h"
+#endif
 
 #define FACE_SEQUENCE_RECORD_MAGIC 0x51534546u // FESQ, little endian
 #define FACE_SEQUENCE_RECORD_VERSION 1u
@@ -121,6 +124,12 @@ void face_sequence_runtime_apply(uint8_t core, uint8_t profile, bool connected,
     if (!mapped || core >= 2)
         return;
     face_sequence_state_s *state = &states[core];
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+    if (profiles_host_handoff_state() != PROFILES_HOST_HANDOFF_READY) {
+        face_sequence_reset(state);
+        return;
+    }
+#endif
     uint32_t before = atomic_load_explicit(&generation, memory_order_seq_cst);
     if (before & 1u) {
         face_sequence_reset(state);
