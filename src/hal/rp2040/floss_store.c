@@ -78,9 +78,12 @@ static floss_err_t _bt_store_commit(void)
     _bt_store.img.version = BT_STORE_VERSION;
     _bt_store.img.entry_count = BT_STORE_ENTRIES;
     _bt_store.img.checksum = _bt_store_checksum(&_bt_store.img);
-    return flash_hal_write_sector(BT_STORE_OFFSET, _bt_store.raw, sizeof(_bt_store.raw), BT_STORE_LOCKOUT_MS)
-               ? FLOSS_OK
-               : FLOSS_ERR_IO;
+    if (!flash_hal_write_sector(BT_STORE_OFFSET, _bt_store.raw, sizeof(_bt_store.raw), BT_STORE_LOCKOUT_MS))
+        return FLOSS_ERR_IO;
+    // A completed flash-safe command is not proof that every programmed byte
+    // matches. Check the XIP readback before acknowledging a durable bond.
+    return memcmp((const void *)(XIP_BASE + BT_STORE_OFFSET), _bt_store.raw,
+                  sizeof(_bt_store.raw)) == 0 ? FLOSS_OK : FLOSS_ERR_IO;
 }
 
 // flash_hal_write_sector can fail before a durable write. Keep the RAM mirror
