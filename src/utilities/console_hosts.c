@@ -502,7 +502,9 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
     const webusb_sink_s *sink = webusb_get_sink();
     if (!data || size < 4 || data[0] != CONSOLE_HOSTS_CONTROL_ID ||
         data[1] != CONSOLE_HOSTS_CONTROL_VERSION ||
-        !((op == CONSOLE_HOSTS_CONTROL_SELECT && size == 4) ||
+        !((op == CONSOLE_HOSTS_CONTROL_SELECT &&
+           ((index == CONSOLE_HOSTS_AUTO && size == 4) ||
+            (index < CONSOLE_HOSTS_MAX && size == 10))) ||
           (op == CONSOLE_HOSTS_CONTROL_CONFIRM && (size == 6 || size == 12) &&
            (data[4] == CONSOLE_TYPE_SWITCH_1 || data[4] == CONSOLE_TYPE_SWITCH_2) &&
            (data[5] == CONSOLE_WAKE_NONE || data[5] == data[4])) ||
@@ -526,13 +528,15 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
     control.index = index;
     control.value = size > 4 ? data[4] : 0;
     control.wake = size > 5 ? data[5] : 0;
-    control.guarded = (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 12) ||
+    control.guarded = (op == CONSOLE_HOSTS_CONTROL_SELECT && index != CONSOLE_HOSTS_AUTO) ||
+                      (op == CONSOLE_HOSTS_CONTROL_CONFIRM && size == 12) ||
                       (op == CONSOLE_HOSTS_CONTROL_PROFILE && size == 11) ||
                       op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM ||
                       op == CONSOLE_HOSTS_CONTROL_PRIORITY;
     if (control.guarded)
     {
-        const uint8_t mac_offset = op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6u :
+        const uint8_t mac_offset = op == CONSOLE_HOSTS_CONTROL_SELECT ? 4u :
+                                   op == CONSOLE_HOSTS_CONTROL_CONFIRM ? 6u :
                                    op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM ? 4u : 5u;
         memcpy(control.expected_mac, data + mac_offset, sizeof(control.expected_mac));
     }
@@ -564,6 +568,8 @@ void console_hosts_control_task(void)
     {
         if (index != CONSOLE_HOSTS_AUTO && index >= db.count)
             status = 4;
+        else if (guarded && memcmp(db.hosts[index].host_mac, expected_mac, 6) != 0)
+            status = 5; // A manual slot changed while this request was queued.
         else
             db.selected = index;
     }

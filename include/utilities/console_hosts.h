@@ -164,7 +164,9 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
 
 // Opt-in configuration control, carried by the existing USB configuration
 // channel or authenticated BLE configuration session. Command 0xB2 version 1:
-// [id, version, op, index, ...]. SELECT (op 1) is 4 bytes; CONFIRM (op 2)
+// [id, version, op, index, ...]. SELECT (op 1) uses four bytes for automatic
+// selection, or ten bytes with the expected host MAC for manual selection.
+// A stale manual row is rejected before the record write. CONFIRM (op 2)
 // includes type and wake (6 bytes); PROFILE (op 3) includes profile (5 bytes).
 // PRIORITY (op 5) includes priority and expected host MAC (11 bytes).
 // A five-byte reply [id, version, op, status, index] follows the task write.
