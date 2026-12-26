@@ -291,13 +291,14 @@ static bool _ble_cfg_token_known(const uint8_t *token)
 }
 
 // A new browser: the oldest one makes room
-static void _ble_cfg_token_add(const uint8_t *token)
+static bool _ble_cfg_token_add(const uint8_t *token)
 {
     uint8_t tokens[BLE_CFG_TOKENS][BLE_CFG_TOKEN_LEN];
     _ble_cfg_tokens_load(tokens);
     memmove(tokens[0], tokens[1], (BLE_CFG_TOKENS - 1u) * BLE_CFG_TOKEN_LEN);
     memcpy(tokens[BLE_CFG_TOKENS - 1u], token, BLE_CFG_TOKEN_LEN);
-    floss_hal_store_write(BLE_CFG_STORE_KEY, tokens, sizeof(tokens));
+    // A token that was not committed must never be reported as a durable pairing.
+    return floss_hal_store_write(BLE_CFG_STORE_KEY, tokens, sizeof(tokens)) == FLOSS_OK;
 }
 
 // What the LE link runs with, for the app (and bench work): changes as the browser and the
@@ -461,8 +462,14 @@ static void _ble_cfg_code_task(uint64_t now_us, const mapper_input_s *in)
             uint32_t r = sys_hal_random();
             memcpy(&token[i], &r, 4);
         }
-        _ble_cfg_token_add(token);
+        bool stored = _ble_cfg_token_add(token);
         _ble_cfg_code_stop();
+        if (!stored)
+        {
+            // Use the existing terminal state understood by the official HHL app.
+            _ble_cfg_code_state(BLE_CFG_CODE_STATE_TIMEOUT);
+            return;
+        }
         _ble_cfg_send(BLE_CFG_TO_APP_PAIRED, token, sizeof(token));
         _ble_cfg_allow(true);
         return;
