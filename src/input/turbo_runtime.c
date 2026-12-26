@@ -27,6 +27,8 @@ _Static_assert(RECORD_HAL_ID_TURBO == 9u && RECORD_HAL_IDS >= 10u,
 
 static atomic_uint_fast32_t active[TURBO_PROFILE_COUNT];
 static atomic_uint_fast32_t generation;
+// Preserve records from newer or damaged schemas instead of silently replacing them.
+static atomic_bool record_supported = true;
 // Gameplay and a diagnostic transport may run on different RP2040 cores.
 // Each core owns its phase state; neither ever mutates the other's state.
 static turbo_state_s states[2];
@@ -70,6 +72,7 @@ static void publish(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 void turbo_runtime_init(void)
 {
     turbo_profile_s profiles[TURBO_PROFILE_COUNT] = {0};
+    bool supported = true;
     uint32_t len = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_TURBO, &len);
     if (stored && len == sizeof(turbo_record_s))
@@ -79,13 +82,18 @@ void turbo_runtime_init(void)
         if (record.magic == TURBO_RECORD_MAGIC && record.version == TURBO_RECORD_VERSION &&
             record.reserved == 0 && valid(record.profiles))
             memcpy(profiles, record.profiles, sizeof(profiles));
+        else
+            supported = false;
     }
+    else if (stored)
+        supported = false;
+    atomic_store_explicit(&record_supported, supported, memory_order_release);
     publish(profiles);
 }
 
 bool turbo_runtime_save(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 {
-    if (!valid(profiles))
+    if (!atomic_load_explicit(&record_supported, memory_order_acquire) || !valid(profiles))
         return false;
     turbo_record_s record = {.magic = TURBO_RECORD_MAGIC, .version = TURBO_RECORD_VERSION};
     memcpy(record.profiles, profiles, sizeof(record.profiles));
@@ -103,7 +111,7 @@ bool turbo_runtime_save(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 
 bool turbo_runtime_get(turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 {
-    if (!profiles)
+    if (!profiles || !atomic_load_explicit(&record_supported, memory_order_acquire))
         return false;
     for (unsigned attempt = 0; attempt < 2; ++attempt)
     {
