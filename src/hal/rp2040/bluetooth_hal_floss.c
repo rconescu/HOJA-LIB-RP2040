@@ -1738,7 +1738,10 @@ static void _bt_hal_on_connected(const floss_addr_t *host)
     {
         bool write_allowed = true;
 #if defined(HOJA_GCU_R4K_HOST_SLOT_GUARD) && HOJA_GCU_R4K_HOST_SLOT_GUARD
-        if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+        // A live HID link does not prove its new key survived flash. Do not
+        // replace any HHL host address with an undurable peer.
+        write_allowed = floss_gap_bond_find(host) != NULL;
+        if (write_allowed && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
         {
             console_hosts_s hosts;
             const console_hosts_s *saved = console_hosts_load(&hosts) ? &hosts : NULL;
