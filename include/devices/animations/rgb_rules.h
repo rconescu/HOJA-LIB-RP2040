@@ -54,6 +54,11 @@ bool rgb_rules_valid(const rgb_rules_s *rules);
 // groups, then applies the manufacturer's player/notification overlays afterward.
 bool rgb_rules_pick(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
                     uint8_t group, uint32_t *rgb);
+// For a rule table returned by rgb_rules_snapshot only. Saved records and
+// configuration input are validated before publication; the renderer should
+// not repeat that full validation for every LED group in the same frame.
+bool rgb_rules_pick_snapshot(const rgb_rules_s *snapshot, uint32_t context,
+                             uint8_t profile, uint8_t group, uint32_t *rgb);
 bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, uint32_t *rgb);
 bool rgb_rules_any_active(void);
 // Capture one consistent rule table and volatile context per RGB frame. A

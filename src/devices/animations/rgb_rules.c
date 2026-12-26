@@ -170,6 +170,17 @@ bool rgb_rules_pick(const rgb_rules_s *rules, uint32_t context, uint8_t profile,
     return pick_valid(rules, context, profile, group, rgb);
 }
 
+bool rgb_rules_pick_snapshot(const rgb_rules_s *snapshot, uint32_t context,
+                             uint8_t profile, uint8_t group, uint32_t *rgb)
+{
+    // The renderer receives this table from rgb_rules_snapshot. Keep the
+    // count bound here as a last defence, without rechecking every rule.
+    if (!snapshot || snapshot->count > RGB_RULES_MAX || !rgb ||
+        profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT)
+        return false;
+    return pick_valid(snapshot, context, profile, group, rgb);
+}
+
 bool rgb_rules_active_color(uint32_t context, uint8_t profile, uint8_t group, uint32_t *rgb)
 {
     if (!rgb || profile >= PROFILES_COUNT || group >= RGB_RULES_GROUP_LIMIT ||

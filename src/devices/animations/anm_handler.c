@@ -519,7 +519,7 @@ static void _anm_rules_apply(rgb_s *output)
     const uint8_t profile = profiles_active_index();
     for (uint8_t group = 0; group < rgb_group_count; ++group) {
         uint32_t color;
-        if (!rgb_rules_pick(&rules, context, profile, group, &color))
+        if (!rgb_rules_pick_snapshot(&rules, context, profile, group, &color))
             continue;
         for (unsigned led = 0; led < RGB_MAX_LEDS_PER_GROUP; ++led) {
             int8_t index = rgb_led_groups[group][led];
