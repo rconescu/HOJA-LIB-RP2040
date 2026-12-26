@@ -955,8 +955,17 @@ static void _bt_hal_try_send(void)
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
     // The HID callback may run before the settings task has applied this
     // exact host's profile. Keep the pending report fresh while it catches up.
-    if (profiles_host_handoff_state() == PROFILES_HOST_HANDOFF_PENDING)
+    profiles_host_handoff_state_t handoff = profiles_host_handoff_state();
+    if (handoff == PROFILES_HOST_HANDOFF_PENDING)
         return;
+    if (handoff == PROFILES_HOST_HANDOFF_FAILED)
+    {
+        // The prior host's mapping must never become this host's first
+        // report. End the session; the task performs power-off outside FLOSS.
+        _send_pending = false;
+        _bt_hal_shutdown();
+        return;
+    }
 #endif
 
     if (!floss_hid_can_send_now())
@@ -1416,7 +1425,13 @@ static bool _bt_hal_host_auto_begin(void)
         return false;
     _host_page_count = console_hosts_plan_attempts(&hosts, gamepad_config->host_mac_switch,
                                                     switchpair_config->link_key, _host_pages);
-    if (_host_page_count < 2)
+    // A one-entry plan may be the ordinary HHL pair (the legacy path below
+    // handles that), or the only saved secondary host when HHL has no usable
+    // pair. The latter still needs this bounded page attempt.
+    bool only_legacy = _host_page_count == 1 &&
+        memcmp(_host_pages[0].host_mac, gamepad_config->host_mac_switch, 6) == 0 &&
+        memcmp(_host_pages[0].link_key, switchpair_config->link_key, 16) == 0;
+    if (_host_page_count == 0 || only_legacy)
     {
         _bt_hal_host_auto_stop();
         return false;

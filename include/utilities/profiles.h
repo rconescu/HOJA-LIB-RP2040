@@ -56,7 +56,8 @@ typedef enum {
     PROFILES_HOST_HANDOFF_FAILED = 2,
 } profiles_host_handoff_state_t;
 // Read by the Bluetooth report producer. PENDING suppresses reports until the
-// settings task applies the selected profile; FAILED retains the prior profile.
+// settings task applies the selected profile; a FAILED handoff makes the
+// optional Bluetooth report producer shut down before using the prior profile.
 profiles_host_handoff_state_t profiles_host_handoff_state(void);
 
 // settings_commit_blocks: true when the profiles store took the save (the global record and the
