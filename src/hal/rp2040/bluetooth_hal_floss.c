@@ -1931,8 +1931,8 @@ static void _bt_hal_switch_suspend_tick(floss_timer_t *timer, void *arg)
     if (_connected && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
     {
 #if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
-        // The owner wants ordinary ship-mode shutdown during console sleep.
-        // A subsequent battery Switch startup performs the native wake attempt.
+        // Power-on wake requires ship-mode shutdown during console sleep;
+        // the next battery-powered Switch startup sends the wake advertisement.
         _bt_hal_shutdown();
 #else
         if (transport_bt_request_native_standby())

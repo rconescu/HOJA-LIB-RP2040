@@ -4,10 +4,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Experimental native USB enrollment, isolated from the Classic Switch bond and staged update.
-// The device address binds the record to the identity presented during enrollment.
+// Persist native USB enrollment separately from Classic and update records.
+// The device address binds the record to the identity used at enrollment.
 bool ns2_pairing_store_save(const uint8_t device_mac[6], const uint8_t host_mac[6],
                             const uint8_t ltk[16]);
+// Load only a record for the supplied device identity. Outputs are unchanged on failure.
 bool ns2_pairing_store_load(const uint8_t device_mac[6], uint8_t host_mac[6], uint8_t ltk[16]);
 
 #endif

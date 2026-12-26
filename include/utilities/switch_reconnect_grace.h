@@ -17,12 +17,14 @@ typedef enum {
     SWITCH_RECONNECT_SHUTDOWN,
 } switch_reconnect_action_t;
 
+// Require a fresh, plausible battery sample before maintaining the radio.
 static inline bool switch_reconnect_power_ok(bool pmic_ok, bool voltage_fresh, uint16_t mv)
 {
     return pmic_ok && voltage_fresh && mv >= 3000 && mv <= 4400 &&
            esp32_battery_percent(mv) >= SWITCH_RECONNECT_MIN_SOC;
 }
 
+// Decide whether the bounded reconnect period continues or hands off.
 static inline switch_reconnect_action_t switch_reconnect_action(uint32_t now, uint32_t started,
                                                                  bool other_session, bool power_ok)
 {
