@@ -185,6 +185,9 @@ static const uint8_t _secure_nonce_uuid[16] = {0x21, 0x9E, 0x8B, 0x7C, 0x1A, 0x6
                                               0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
 static const uint8_t _secure_rx_uuid[16] = {0x22, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
                                            0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
+#define BLE_SECURE_PING_REPLY_LEN 14u
+static const uint8_t _secure_reply_uuid[16] = {0x23, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
+                                              0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
 static uint16_t _secure_base_handle;
 static bool _secure_mode;
 static bool _secure_close;
@@ -201,6 +204,8 @@ static gcu_hci_nonce_t _secure_nonce;
 static gcu_passkey_input_t _secure_passkey;
 static floss_smp_config_t _secure_previous_smp;
 static bool _secure_smp_saved;
+static uint8_t _secure_reply[BLE_SECURE_PING_REPLY_LEN];
+static bool _secure_reply_pending;
 
 static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
                               const floss_gatt_attr_t *attr, uint16_t offset,
@@ -208,6 +213,9 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
 static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
                                 const floss_gatt_attr_t *attr, uint16_t offset,
                                 const uint8_t *data, uint16_t len, uint8_t flags);
+static int _secure_reply_read(uint16_t conn, uint16_t attr_handle,
+                              const floss_gatt_attr_t *attr, uint16_t offset,
+                              uint8_t *out, uint16_t cap);
 static const floss_gatt_attr_t _secure_service[] = {
     FLOSS_GATT_PRIMARY_SERVICE128(_secure_uuid),
     FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_READ),
@@ -218,6 +226,10 @@ static const floss_gatt_attr_t _secure_service[] = {
     {.uuid128 = _secure_rx_uuid,
      .perms = FLOSS_GATT_P_WRITE,
      .write = _secure_rx_write, .max_len = GCU_SECURE_FRAME_MAX},
+    FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_READ),
+    {.uuid128 = _secure_reply_uuid,
+     .perms = FLOSS_GATT_P_READ,
+     .read = _secure_reply_read, .max_len = BLE_SECURE_PING_REPLY_LEN},
 };
 #endif
 
@@ -945,17 +957,49 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
         return FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (offset || !data || len < GCU_SECURE_FRAME_HEADER)
         return FLOSS_ATT_ERR_INVALID_VALUE_LEN;
+    if (_secure_reply_pending)
+        return FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
     gcu_secure_result_t result = gcu_secure_channel_write(
         &_secure_channel, conn, _secure_link_epoch,
         floss_smp_security_level(conn), sys_hal_now_us(),
         _ble_cfg_game, _ble_cfg_allowed, data, len, NULL, NULL);
     if (result == GCU_SECURE_ACCEPTED)
+    {
+        // The first service version accepts PING only. Keep exactly one
+        // reply until the client reads it; no queue or settings dispatch.
+        memcpy(_secure_reply, data, BLE_SECURE_PING_REPLY_LEN);
+        _secure_reply_pending = true;
         return 0;
+    }
     if (result == GCU_SECURE_DENIED)
         return FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (result == GCU_SECURE_MALFORMED)
         return FLOSS_ATT_ERR_INVALID_VALUE_LEN;
     return FLOSS_ATT_ERR_UNLIKELY;
+}
+
+static int _secure_reply_read(uint16_t conn, uint16_t attr_handle,
+                              const floss_gatt_attr_t *attr, uint16_t offset,
+                              uint8_t *out, uint16_t cap)
+{
+    (void)attr_handle;
+    (void)attr;
+    if (!_secure_mode || conn != _secure_conn)
+        return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
+    gcu_secure_channel_tick(&_secure_channel, sys_hal_now_us(),
+                            _ble_cfg_game, _ble_cfg_allowed);
+    if (!_secure_bond_confirmed || floss_smp_security_level(conn) != 4 ||
+        !_secure_channel.session.active ||
+        _secure_channel.session.link_epoch != _secure_link_epoch)
+        return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if (!_secure_reply_pending)
+        return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
+    if (offset || !out || cap < BLE_SECURE_PING_REPLY_LEN)
+        return -FLOSS_ATT_ERR_INVALID_OFFSET;
+    memcpy(out, _secure_reply, BLE_SECURE_PING_REPLY_LEN);
+    memset(_secure_reply, 0, sizeof _secure_reply);
+    _secure_reply_pending = false;
+    return BLE_SECURE_PING_REPLY_LEN;
 }
 
 static uint16_t _secure_button_mask(const mapper_input_s *input)
@@ -985,6 +1029,8 @@ static void _secure_exit(bool disconnect_link)
     _secure_hold_since = 0;
     _secure_mode_since = 0;
     _ble_cfg_beacon_until = 0;
+    memset(_secure_reply, 0, sizeof _secure_reply);
+    _secure_reply_pending = false;
     gcu_secure_channel_close(&_secure_channel);
     gcu_hci_nonce_cancel(&_secure_nonce);
     gcu_passkey_input_cancel(&_secure_passkey);
@@ -1181,6 +1227,8 @@ void ble_config_setup(const char *name, bool slow_beacon)
     _secure_close = false;
     _secure_hold_since = 0;
     _secure_mode_since = 0;
+    memset(_secure_reply, 0, sizeof _secure_reply);
+    _secure_reply_pending = false;
     gcu_secure_channel_close(&_secure_channel);
     gcu_passkey_input_cancel(&_secure_passkey);
     memset(&_secure_nonce, 0, sizeof _secure_nonce);
