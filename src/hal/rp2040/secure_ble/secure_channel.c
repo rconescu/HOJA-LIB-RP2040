@@ -86,7 +86,9 @@ gcu_secure_result_t gcu_secure_channel_write(gcu_secure_channel_t *channel,
     if ((frame[1] == GCU_SECURE_OP_PING && payload_length != 0) ||
         (frame[1] == GCU_SECURE_OP_WEBUSB &&
          (payload_length == 0 || payload_length > GCU_SECURE_WEBUSB_MAX || !handler)) ||
-        (frame[1] != GCU_SECURE_OP_PING && frame[1] != GCU_SECURE_OP_WEBUSB))
+        (frame[1] == GCU_SECURE_OP_ACK && payload_length != 4) ||
+        (frame[1] != GCU_SECURE_OP_PING && frame[1] != GCU_SECURE_OP_WEBUSB &&
+         frame[1] != GCU_SECURE_OP_ACK))
         return GCU_SECURE_MALFORMED;
 
     if (!gcu_secure_session_check_write(&channel->session, connection, link_epoch,
