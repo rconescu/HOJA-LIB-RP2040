@@ -192,6 +192,7 @@ static uint64_t _secure_hold_since;
 static uint64_t _secure_mode_since;
 static uint64_t _secure_link_epoch;
 static uint16_t _secure_conn = 0xFFFFu;
+static bool _secure_bond_confirmed;
 // Do not let a secure-mode link fall through to the HHL write handler while
 // its asynchronous disconnect is still pending.
 static uint16_t _secure_retiring_conn = 0xFFFFu;
@@ -788,6 +789,7 @@ static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
                     break;
                 }
                 _secure_conn = evt->handle;
+                _secure_bond_confirmed = false;
                 ++_secure_link_epoch;
                 if (!_secure_link_epoch)
                     ++_secure_link_epoch;
@@ -889,7 +891,7 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
     (void)attr;
     if (!_secure_mode || conn != _secure_conn || !out || offset > 8)
         return -FLOSS_ATT_ERR_INVALID_OFFSET;
-    if (floss_smp_security_level(conn) != 4)
+    if (!_secure_bond_confirmed || floss_smp_security_level(conn) != 4)
         return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (!_secure_channel.session.active)
     {
@@ -928,6 +930,8 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
     if (!_secure_mode || conn != _secure_conn ||
         (flags & (FLOSS_GATT_WRITE_F_CMD | FLOSS_GATT_WRITE_F_PREPARED)))
         return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+    if (!_secure_bond_confirmed)
+        return FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (offset || !data || len < GCU_SECURE_FRAME_HEADER)
         return FLOSS_ATT_ERR_INVALID_VALUE_LEN;
     gcu_secure_result_t result = gcu_secure_channel_write(
@@ -965,6 +969,7 @@ static void _secure_exit(bool disconnect_link)
     bool advertising = _secure_mode && _ble_cfg_beacon_until && conn == 0xFFFFu;
     _secure_mode = false;
     _secure_conn = 0xFFFFu;
+    _secure_bond_confirmed = false;
     _secure_close = false;
     _secure_hold_since = 0;
     _secure_mode_since = 0;
@@ -995,12 +1000,33 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
         gcu_passkey_input_start(&_secure_passkey, evt->handle,
                                 sys_hal_now_us(), _secure_button_mask(&input));
     }
-    else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED ||
-             (evt->type == FLOSS_SMP_EVT_PAIRING_COMPLETE &&
-              (!evt->bonded || evt->level != 4)))
+    else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED)
+    {
+        _secure_bond_confirmed = false;
         _secure_close = true;
-    else if (evt->type == FLOSS_SMP_EVT_SECURITY_CHANGED && evt->level != 4)
-        _secure_close = true;
+    }
+    else if (evt->type == FLOSS_SMP_EVT_PAIRING_COMPLETE)
+    {
+        if (evt->bonded && evt->level == 4)
+            _secure_bond_confirmed = true;
+        else
+        {
+            _secure_bond_confirmed = false;
+            _secure_close = true;
+        }
+    }
+    else if (evt->type == FLOSS_SMP_EVT_SECURITY_CHANGED)
+    {
+        // FLOSS emits level 4 here only when an existing durable bond
+        // encrypted the link; first pairing uses PAIRING_COMPLETE instead.
+        if (evt->level == 4)
+            _secure_bond_confirmed = true;
+        else
+        {
+            _secure_bond_confirmed = false;
+            _secure_close = true;
+        }
+    }
 }
 
 static void _secure_task(uint64_t now_us, const mapper_input_s *input)
@@ -1134,6 +1160,7 @@ void ble_config_setup(const char *name, bool slow_beacon)
     _secure_mode = false;
     _secure_smp_saved = false;
     _secure_conn = 0xFFFFu;
+    _secure_bond_confirmed = false;
     _secure_retiring_conn = 0xFFFFu;
     _secure_close = false;
     _secure_hold_since = 0;
