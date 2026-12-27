@@ -810,7 +810,12 @@ static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
             {
                 if (_secure_conn != 0xFFFFu)
                 {
-                    _secure_close = true;
+                    // A second central must not become an untracked LE link.
+                    // FLOSS's own LE controller uses this same disconnect
+                    // path from its connection callback when a slot is busy.
+                    if (floss_le_disconnect(evt->handle,
+                            FLOSS_HCI_ERR_REJECTED_LIMITED_RESOURCES) != FLOSS_OK)
+                        _secure_close = true;
                     break;
                 }
                 _secure_conn = evt->handle;
