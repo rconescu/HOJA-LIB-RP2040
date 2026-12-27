@@ -212,11 +212,11 @@ static const floss_gatt_attr_t _secure_service[] = {
     FLOSS_GATT_PRIMARY_SERVICE128(_secure_uuid),
     FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_READ),
     {.uuid128 = _secure_nonce_uuid,
-     .perms = FLOSS_GATT_P_READ | FLOSS_GATT_P_READ_AUTHEN,
+     .perms = FLOSS_GATT_P_READ,
      .read = _secure_nonce_read, .max_len = 8},
     FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_WRITE),
     {.uuid128 = _secure_rx_uuid,
-     .perms = FLOSS_GATT_P_WRITE | FLOSS_GATT_P_WRITE_AUTHEN,
+     .perms = FLOSS_GATT_P_WRITE,
      .write = _secure_rx_write, .max_len = GCU_SECURE_FRAME_MAX},
 };
 #endif
@@ -896,7 +896,11 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
 {
     (void)attr_handle;
     (void)attr;
-    if (!_secure_mode || conn != _secure_conn || !out || offset > 8)
+    // Reject before returning an authentication error while mode is closed:
+    // FLOSS starts SMP on ATT authentication errors even for a cached peer.
+    if (!_secure_mode || conn != _secure_conn)
+        return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
+    if (!out || offset > 8)
         return -FLOSS_ATT_ERR_INVALID_OFFSET;
     if (!_secure_bond_confirmed || floss_smp_security_level(conn) != 4)
         return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
