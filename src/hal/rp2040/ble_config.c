@@ -735,6 +735,13 @@ static uint8_t _ble_cfg_rx_write(uint16_t conn, uint16_t attr_handle, const flos
         {
             if (!_ble_cfg_allowed)
                 return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+            // The newer owner extensions are USB-only until the secure
+            // service has its own bounded reply and authorization path.
+            // Manufacturer HHL packet IDs and wire format stay intact.
+            if (len > 1u && data[1] >= 0xB2u && data[1] <= 0xB7u)
+                return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+#endif
             uint8_t next = (uint8_t)((_ble_cfg_rx_head + 1u) % BLE_CFG_RX_LEN);
             if (next == _ble_cfg_rx_tail || len > 1u + BLE_CFG_PACKET_LEN)
                 return FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
