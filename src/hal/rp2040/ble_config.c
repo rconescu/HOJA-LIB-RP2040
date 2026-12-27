@@ -178,6 +178,7 @@ static uint16_t _ble_cfg_tx_handle = 0;
 #define BLE_SECURE_BEACON_US 30000000u
 #define BLE_SECURE_HOLD_US 2000000u
 #define BLE_SECURE_MODE_US 120000000u
+#define BLE_SECURE_REJECT_RETRY_US 1000000u
 // A distinct service; legacy HHL handles and packets remain unchanged.
 static const uint8_t _secure_uuid[16] = {0x20, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
                                         0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
@@ -199,6 +200,10 @@ static bool _secure_bond_confirmed;
 // Do not let a secure-mode link fall through to the HHL write handler while
 // its asynchronous disconnect is still pending.
 static uint16_t _secure_retiring_conn = 0xFFFFu;
+// FLOSS has two LE slots. Keep the unwanted second link until its disconnect
+// event so a temporarily full HCI command queue cannot strand it indefinitely.
+static uint16_t _secure_rejected_conn = 0xFFFFu;
+static uint64_t _secure_reject_last_us;
 static gcu_secure_channel_t _secure_channel;
 static gcu_hci_nonce_t _secure_nonce;
 static gcu_passkey_input_t _secure_passkey;
@@ -813,9 +818,10 @@ static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
                     // A second central must not become an untracked LE link.
                     // FLOSS's own LE controller uses this same disconnect
                     // path from its connection callback when a slot is busy.
-                    if (floss_le_disconnect(evt->handle,
-                            FLOSS_HCI_ERR_REJECTED_LIMITED_RESOURCES) != FLOSS_OK)
-                        _secure_close = true;
+                    _secure_rejected_conn = evt->handle;
+                    _secure_reject_last_us = sys_hal_now_us();
+                    floss_le_disconnect(evt->handle,
+                                        FLOSS_HCI_ERR_REJECTED_LIMITED_RESOURCES);
                     break;
                 }
                 _secure_conn = evt->handle;
@@ -843,6 +849,8 @@ static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
 
         case FLOSS_LE_EVT_DISCONNECTED:
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+            if (evt->handle == _secure_rejected_conn)
+                _secure_rejected_conn = 0xFFFFu;
             if (evt->handle == _secure_conn)
                 _secure_exit(false);
             if (evt->handle == _secure_retiring_conn)
@@ -1109,6 +1117,22 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
 
 static void _secure_task(uint64_t now_us, const mapper_input_s *input)
 {
+    // The second link is never authorized to use either configuration
+    // service. Retry only once per second while FLOSS still tracks it; an
+    // initial HCI BUSY result must not leave a permanent extra connection.
+    if (_secure_rejected_conn != 0xFFFFu &&
+        (now_us < _secure_reject_last_us ||
+         now_us - _secure_reject_last_us >= BLE_SECURE_REJECT_RETRY_US))
+    {
+        if (floss_le_link_index(_secure_rejected_conn) < 0)
+            _secure_rejected_conn = 0xFFFFu;
+        else
+        {
+            floss_le_disconnect(_secure_rejected_conn,
+                                FLOSS_HCI_ERR_REJECTED_LIMITED_RESOURCES);
+            _secure_reject_last_us = now_us;
+        }
+    }
     if (_secure_mode)
     {
         if (_secure_channel.session.active)
@@ -1150,6 +1174,7 @@ static void _secure_task(uint64_t now_us, const mapper_input_s *input)
                  input->presses[INPUT_CODE_START] &&
                  input->presses[INPUT_CODE_SELECT];
     if (!chord || _ble_cfg_game || _ble_cfg_conn != 0xFFFFu ||
+        _secure_rejected_conn != 0xFFFFu ||
         _ble_cfg_beacon_until || _ble_cfg_beacon_pending ||
         _ble_cfg_allowed || !_secure_base_handle)
     {
@@ -1244,6 +1269,8 @@ void ble_config_setup(const char *name, bool slow_beacon)
     _secure_conn = 0xFFFFu;
     _secure_bond_confirmed = false;
     _secure_retiring_conn = 0xFFFFu;
+    _secure_rejected_conn = 0xFFFFu;
+    _secure_reject_last_us = 0;
     _secure_close = false;
     _secure_hold_since = 0;
     _secure_mode_since = 0;
