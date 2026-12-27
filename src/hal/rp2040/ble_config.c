@@ -207,6 +207,12 @@ static bool _secure_smp_saved;
 static uint8_t _secure_reply[BLE_SECURE_PING_REPLY_LEN];
 static bool _secure_reply_pending;
 
+static void _secure_reply_clear(void)
+{
+    memset(_secure_reply, 0, sizeof _secure_reply);
+    _secure_reply_pending = false;
+}
+
 static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
                               const floss_gatt_attr_t *attr, uint16_t offset,
                               uint8_t *out, uint16_t cap);
@@ -918,6 +924,7 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
         return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (!_secure_channel.session.active)
     {
+        _secure_reply_clear();
         uint8_t bytes[8];
         if (!gcu_hci_nonce_take(&_secure_nonce, bytes))
             return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
@@ -988,6 +995,8 @@ static int _secure_reply_read(uint16_t conn, uint16_t attr_handle,
         return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
     gcu_secure_channel_tick(&_secure_channel, sys_hal_now_us(),
                             _ble_cfg_game, _ble_cfg_allowed);
+    if (!_secure_channel.session.active)
+        _secure_reply_clear();
     if (!_secure_bond_confirmed || floss_smp_security_level(conn) != 4 ||
         !_secure_channel.session.active ||
         _secure_channel.session.link_epoch != _secure_link_epoch)
@@ -997,8 +1006,7 @@ static int _secure_reply_read(uint16_t conn, uint16_t attr_handle,
     if (offset || !out || cap < BLE_SECURE_PING_REPLY_LEN)
         return -FLOSS_ATT_ERR_INVALID_OFFSET;
     memcpy(out, _secure_reply, BLE_SECURE_PING_REPLY_LEN);
-    memset(_secure_reply, 0, sizeof _secure_reply);
-    _secure_reply_pending = false;
+    _secure_reply_clear();
     return BLE_SECURE_PING_REPLY_LEN;
 }
 
@@ -1029,8 +1037,7 @@ static void _secure_exit(bool disconnect_link)
     _secure_hold_since = 0;
     _secure_mode_since = 0;
     _ble_cfg_beacon_until = 0;
-    memset(_secure_reply, 0, sizeof _secure_reply);
-    _secure_reply_pending = false;
+    _secure_reply_clear();
     gcu_secure_channel_close(&_secure_channel);
     gcu_hci_nonce_cancel(&_secure_nonce);
     gcu_passkey_input_cancel(&_secure_passkey);
@@ -1061,10 +1068,12 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
     {
         _secure_bond_confirmed = false;
         gcu_secure_channel_close(&_secure_channel);
+        _secure_reply_clear();
     }
     else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED)
     {
         _secure_bond_confirmed = false;
+        _secure_reply_clear();
         _secure_close = true;
     }
     else if (evt->type == FLOSS_SMP_EVT_PAIRING_COMPLETE)
@@ -1074,6 +1083,7 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
         else
         {
             _secure_bond_confirmed = false;
+            _secure_reply_clear();
             _secure_close = true;
         }
     }
@@ -1086,6 +1096,7 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
         else
         {
             _secure_bond_confirmed = false;
+            _secure_reply_clear();
             _secure_close = true;
         }
     }
@@ -1096,8 +1107,12 @@ static void _secure_task(uint64_t now_us, const mapper_input_s *input)
     if (_secure_mode)
     {
         if (_secure_channel.session.active)
+        {
             gcu_secure_channel_tick(&_secure_channel, now_us, _ble_cfg_game,
                                      _ble_cfg_allowed);
+            if (!_secure_channel.session.active)
+                _secure_reply_clear();
+        }
         if (_secure_passkey.active)
         {
             uint16_t handle = 0;
@@ -1227,8 +1242,7 @@ void ble_config_setup(const char *name, bool slow_beacon)
     _secure_close = false;
     _secure_hold_since = 0;
     _secure_mode_since = 0;
-    memset(_secure_reply, 0, sizeof _secure_reply);
-    _secure_reply_pending = false;
+    _secure_reply_clear();
     gcu_secure_channel_close(&_secure_channel);
     gcu_passkey_input_cancel(&_secure_passkey);
     memset(&_secure_nonce, 0, sizeof _secure_nonce);
