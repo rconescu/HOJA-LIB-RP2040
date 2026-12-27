@@ -20,6 +20,11 @@
 #include "utilities/static_config.h"
 #include "utilities/settings.h"
 #include "hoja.h"
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+#include "secure_ble/passkey_input.h"
+#include "secure_ble/secure_channel.h"
+#include "secure_ble/hci_nonce.h"
+#endif
 
 // Plus + Minus opens the beacon for this long: time to open the app, pick the gamepad in the
 // browser's list and connect (a wired mode first brings the radio up)
@@ -168,6 +173,49 @@ static uint64_t _ble_cfg_update_acked_us = 0;
 
 static floss_gatt_cccd_t _ble_cfg_tx_cccd;
 static uint16_t _ble_cfg_tx_handle = 0;
+
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+#define BLE_SECURE_BEACON_US 30000000u
+#define BLE_SECURE_HOLD_US 2000000u
+#define BLE_SECURE_MODE_US 120000000u
+// A distinct service; legacy HHL handles and packets remain unchanged.
+static const uint8_t _secure_uuid[16] = {0x20, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
+                                        0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
+static const uint8_t _secure_nonce_uuid[16] = {0x21, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
+                                              0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
+static const uint8_t _secure_rx_uuid[16] = {0x22, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
+                                           0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
+static uint16_t _secure_base_handle;
+static bool _secure_mode;
+static bool _secure_close;
+static uint64_t _secure_hold_since;
+static uint64_t _secure_mode_since;
+static uint64_t _secure_link_epoch;
+static uint16_t _secure_conn = 0xFFFFu;
+static gcu_secure_channel_t _secure_channel;
+static gcu_hci_nonce_t _secure_nonce;
+static gcu_passkey_input_t _secure_passkey;
+static floss_smp_config_t _secure_previous_smp;
+static bool _secure_smp_saved;
+
+static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
+                              const floss_gatt_attr_t *attr, uint16_t offset,
+                              uint8_t *out, uint16_t cap);
+static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
+                                const floss_gatt_attr_t *attr, uint16_t offset,
+                                const uint8_t *data, uint16_t len, uint8_t flags);
+static const floss_gatt_attr_t _secure_service[] = {
+    FLOSS_GATT_PRIMARY_SERVICE128(_secure_uuid),
+    FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_READ),
+    {.uuid128 = _secure_nonce_uuid,
+     .perms = FLOSS_GATT_P_READ | FLOSS_GATT_P_READ_AUTHEN,
+     .read = _secure_nonce_read, .max_len = 8},
+    FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_WRITE),
+    {.uuid128 = _secure_rx_uuid,
+     .perms = FLOSS_GATT_P_WRITE | FLOSS_GATT_P_WRITE_AUTHEN,
+     .write = _secure_rx_write, .max_len = GCU_SECURE_FRAME_MAX},
+};
+#endif
 
 static uint8_t _ble_cfg_rx_write(uint16_t conn, uint16_t attr_handle, const floss_gatt_attr_t *attr,
                                  uint16_t offset, const uint8_t *data, uint16_t len, uint8_t flags);
@@ -624,6 +672,10 @@ static void _ble_cfg_update_write(uint8_t type, const uint8_t *data, uint16_t le
 static uint8_t _ble_cfg_rx_write(uint16_t conn, uint16_t attr_handle, const floss_gatt_attr_t *attr,
                                  uint16_t offset, const uint8_t *data, uint16_t len, uint8_t flags)
 {
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+    if (_secure_mode)
+        return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+#endif
     (void)attr_handle;
     (void)attr;
     (void)flags;
@@ -712,12 +764,34 @@ static void _ble_cfg_link_closed(void)
         _ble_cfg_beacon_pending = true;
 }
 
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+static void _secure_exit(bool disconnect_link);
+static void _secure_task(uint64_t now_us, const mapper_input_s *input);
+static void _secure_smp_event(const floss_smp_evt_t *evt, void *user);
+#endif
+
 static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
 {
     (void)user;
     switch (evt->type)
     {
         case FLOSS_LE_EVT_CONNECTED:
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+            if (_secure_mode)
+            {
+                if (_secure_conn != 0xFFFFu)
+                {
+                    _secure_close = true;
+                    break;
+                }
+                _secure_conn = evt->handle;
+                ++_secure_link_epoch;
+                if (!_secure_link_epoch)
+                    ++_secure_link_epoch;
+                if (!gcu_hci_nonce_request(&_secure_nonce))
+                    _secure_close = true;
+            }
+#endif
             _ble_cfg_conn = evt->handle;
             _ble_cfg_heard_us = sys_hal_now_us();
             _ble_cfg_beacon_until = 0;
@@ -733,6 +807,10 @@ static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
             break;
 
         case FLOSS_LE_EVT_DISCONNECTED:
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+            if (evt->handle == _secure_conn)
+                _secure_exit(false);
+#endif
             if (evt->handle == _ble_cfg_conn)
                 _ble_cfg_link_closed();
             break;
@@ -774,7 +852,12 @@ static void _ble_cfg_beacon_start(uint64_t now_us)
     floss_le_ad_t ad;
     floss_le_ad_init(&ad);
     floss_le_ad_flags(&ad, FLOSS_AD_FLAG_GENERAL_DISC | FLOSS_AD_FLAG_NO_BREDR);
-    floss_le_ad_add(&ad, FLOSS_AD_UUID128_ALL, _ble_cfg_uuid, sizeof(_ble_cfg_uuid));
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+    const uint8_t *service_uuid = _secure_mode ? _secure_uuid : _ble_cfg_uuid;
+#else
+    const uint8_t *service_uuid = _ble_cfg_uuid;
+#endif
+    floss_le_ad_add(&ad, FLOSS_AD_UUID128_ALL, service_uuid, sizeof(_ble_cfg_uuid));
     if (FLOSS_LE_ADV_DATA_MAX - ad.len >= 3)
         floss_le_ad_name(&ad, name);
     floss_le_adv_set_data(ad.data, ad.len);
@@ -788,8 +871,214 @@ static void _ble_cfg_beacon_start(uint64_t now_us)
     _ble_cfg_beacon_until = now_us + BLE_CFG_BEACON_US;
 }
 
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+// The first candidate is deliberately read-only: authenticated nonce read
+// followed by a sequenced PING. WebUSB settings and firmware update commands
+// cannot pass this GATT callback until an independently qualified reply path
+// and permission map exist.
+static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
+                              const floss_gatt_attr_t *attr, uint16_t offset,
+                              uint8_t *out, uint16_t cap)
+{
+    (void)attr_handle;
+    (void)attr;
+    if (!_secure_mode || conn != _secure_conn || !out || offset > 8)
+        return -FLOSS_ATT_ERR_INVALID_OFFSET;
+    if (floss_smp_security_level(conn) != 4)
+        return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if (!_secure_channel.session.active)
+    {
+        uint8_t bytes[8];
+        if (!gcu_hci_nonce_take(&_secure_nonce, bytes))
+            return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
+        uint64_t nonce = 0;
+        for (unsigned i = 0; i < 8; ++i)
+            nonce |= (uint64_t)bytes[i] << (8 * i);
+        memset(bytes, 0, sizeof bytes);
+        if (!gcu_secure_channel_open(&_secure_channel, conn, _secure_link_epoch,
+                                      nonce, sys_hal_now_us(),
+                                      _ble_cfg_game, _ble_cfg_allowed))
+            return -FLOSS_ATT_ERR_UNLIKELY;
+        gcu_secure_channel_security(&_secure_channel, conn, _secure_link_epoch, 4);
+    }
+    else if (_secure_channel.session.connection != conn ||
+             _secure_channel.session.link_epoch != _secure_link_epoch)
+        return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
+    uint8_t bytes[8];
+    for (unsigned i = 0; i < 8; ++i)
+        bytes[i] = (uint8_t)(_secure_channel.nonce >> (8 * i));
+    uint16_t available = (uint16_t)(8u - offset);
+    uint16_t count = available < cap ? available : cap;
+    memcpy(out, &bytes[offset], count);
+    memset(bytes, 0, sizeof bytes);
+    return count;
+}
+
+static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
+                                const floss_gatt_attr_t *attr, uint16_t offset,
+                                const uint8_t *data, uint16_t len, uint8_t flags)
+{
+    (void)attr_handle;
+    (void)attr;
+    if (!_secure_mode || conn != _secure_conn ||
+        (flags & (FLOSS_GATT_WRITE_F_CMD | FLOSS_GATT_WRITE_F_PREPARED)))
+        return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+    if (offset || !data || len < GCU_SECURE_FRAME_HEADER)
+        return FLOSS_ATT_ERR_INVALID_VALUE_LEN;
+    gcu_secure_result_t result = gcu_secure_channel_write(
+        &_secure_channel, conn, _secure_link_epoch,
+        floss_smp_security_level(conn), sys_hal_now_us(),
+        _ble_cfg_game, _ble_cfg_allowed, data, len, NULL, NULL);
+    if (result == GCU_SECURE_ACCEPTED)
+        return 0;
+    if (result == GCU_SECURE_DENIED)
+        return FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if (result == GCU_SECURE_MALFORMED)
+        return FLOSS_ATT_ERR_INVALID_VALUE_LEN;
+    return FLOSS_ATT_ERR_UNLIKELY;
+}
+
+static uint16_t _secure_button_mask(const mapper_input_s *input)
+{
+    static const uint8_t digits[10] = {
+        INPUT_CODE_SOUTH, INPUT_CODE_EAST, INPUT_CODE_WEST, INPUT_CODE_NORTH,
+        INPUT_CODE_UP, INPUT_CODE_DOWN, INPUT_CODE_LEFT, INPUT_CODE_RIGHT,
+        INPUT_CODE_LB, INPUT_CODE_RB,
+    };
+    uint16_t mask = input->presses[INPUT_CODE_HOME] ? GCU_PASSKEY_CANCEL_MASK : 0;
+    for (unsigned i = 0; i < 10; ++i)
+        if (input->presses[digits[i]])
+            mask |= (uint16_t)(1u << i);
+    return mask;
+}
+
+static void _secure_exit(bool disconnect_link)
+{
+    uint16_t conn = _secure_conn;
+    bool advertising = _secure_mode && _ble_cfg_beacon_until && conn == 0xFFFFu;
+    _secure_mode = false;
+    _secure_conn = 0xFFFFu;
+    _secure_close = false;
+    _secure_hold_since = 0;
+    _secure_mode_since = 0;
+    _ble_cfg_beacon_until = 0;
+    gcu_secure_channel_close(&_secure_channel);
+    gcu_hci_nonce_cancel(&_secure_nonce);
+    gcu_passkey_input_cancel(&_secure_passkey);
+    if (_secure_smp_saved)
+    {
+        floss_smp_set_config(&_secure_previous_smp);
+        _secure_smp_saved = false;
+    }
+    if (advertising)
+        floss_le_adv_stop();
+    if (disconnect_link && conn != 0xFFFFu)
+        floss_le_disconnect(conn, FLOSS_HCI_ERR_REMOTE_USER_TERMINATED);
+}
+
+static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
+{
+    (void)user;
+    if (!_secure_mode || evt->handle != _secure_conn)
+        return;
+    if (evt->type == FLOSS_SMP_EVT_PASSKEY_INPUT)
+    {
+        mapper_input_s input = {0};
+        hover_access_safe(&input);
+        gcu_passkey_input_start(&_secure_passkey, evt->handle,
+                                sys_hal_now_us(), _secure_button_mask(&input));
+    }
+    else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED ||
+             (evt->type == FLOSS_SMP_EVT_PAIRING_COMPLETE &&
+              (!evt->bonded || evt->level != 4)))
+        _secure_close = true;
+    else if (evt->type == FLOSS_SMP_EVT_SECURITY_CHANGED && evt->level != 4)
+        _secure_close = true;
+}
+
+static void _secure_task(uint64_t now_us, const mapper_input_s *input)
+{
+    if (_secure_mode)
+    {
+        if (_secure_channel.session.active)
+            gcu_secure_channel_tick(&_secure_channel, now_us, _ble_cfg_game,
+                                     _ble_cfg_allowed);
+        if (_secure_passkey.active)
+        {
+            uint16_t handle = 0;
+            uint32_t passkey = 0;
+            gcu_passkey_result_t result = gcu_passkey_input_feed(
+                &_secure_passkey, now_us, _secure_button_mask(input),
+                &handle, &passkey);
+            if (result == GCU_PASSKEY_COMPLETE)
+            {
+                if (floss_smp_passkey_reply(handle, passkey) != FLOSS_OK)
+                    _secure_close = true;
+            }
+            else if (result == GCU_PASSKEY_CANCELED ||
+                     result == GCU_PASSKEY_TIMED_OUT)
+            {
+                floss_smp_passkey_reply(handle, FLOSS_SMP_PASSKEY_REJECT);
+                _secure_close = true;
+            }
+        }
+        if (now_us < _secure_mode_since ||
+            now_us - _secure_mode_since >= BLE_SECURE_MODE_US ||
+            (_secure_conn == 0xFFFFu &&
+             now_us - _secure_mode_since >= BLE_SECURE_BEACON_US) ||
+            _secure_close || _ble_cfg_game || _ble_cfg_allowed)
+            _secure_exit(true);
+        return;
+    }
+
+    bool chord = input->presses[INPUT_CODE_HOME] &&
+                 input->presses[INPUT_CODE_START] &&
+                 input->presses[INPUT_CODE_SELECT];
+    if (!chord || _ble_cfg_game || _ble_cfg_conn != 0xFFFFu ||
+        _ble_cfg_beacon_until || _ble_cfg_beacon_pending ||
+        _ble_cfg_allowed || !_secure_base_handle)
+    {
+        _secure_hold_since = 0;
+        return;
+    }
+    if (!_secure_hold_since || now_us < _secure_hold_since)
+    {
+        _secure_hold_since = now_us;
+        return;
+    }
+    if (now_us - _secure_hold_since < BLE_SECURE_HOLD_US)
+        return;
+
+    floss_smp_get_config(&_secure_previous_smp);
+    floss_smp_config_t secure = _secure_previous_smp;
+    secure.io_capability = FLOSS_SMP_IO_KEYBOARD_ONLY;
+    secure.pairable = true;
+    secure.bondable = true;
+    secure.mitm = true;
+    secure.secure_connections = true;
+    secure.secure_connections_only = true;
+    secure.min_key_size = 16;
+    if (floss_smp_set_config(&secure) != FLOSS_OK)
+    {
+        _secure_hold_since = 0;
+        return;
+    }
+    _secure_smp_saved = true;
+    _secure_mode = true;
+    _secure_mode_since = now_us;
+    _secure_hold_since = 0;
+    _ble_cfg_rx_head = _ble_cfg_rx_tail = 0;
+    _ble_cfg_out_head = _ble_cfg_out_tail = 0;
+    _ble_cfg_beacon_start(now_us);
+}
+#endif
+
 void ble_config_set_game_link(bool game)
 {
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+    if (game && _secure_mode)
+        _secure_close = true;
+#endif
     if (game == _ble_cfg_game)
         return;
     _ble_cfg_game = game;
@@ -832,6 +1121,23 @@ void ble_config_setup(const char *name, bool slow_beacon)
     _ble_cfg_slow = slow_beacon;
     uint16_t base = floss_gatt_register(_ble_cfg_service, FLOSS_ARRAY_SIZE(_ble_cfg_service));
     _ble_cfg_tx_handle = base ? (uint16_t)(base + 4u) : 0;
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+    // floss_init discarded the prior stack's command queue. Reset local mode
+    // state without restoring a policy snapshot from that older stack.
+    _secure_mode = false;
+    _secure_smp_saved = false;
+    _secure_conn = 0xFFFFu;
+    _secure_close = false;
+    _secure_hold_since = 0;
+    _secure_mode_since = 0;
+    gcu_secure_channel_close(&_secure_channel);
+    gcu_passkey_input_cancel(&_secure_passkey);
+    memset(&_secure_nonce, 0, sizeof _secure_nonce);
+    base = floss_gatt_register(_secure_service, FLOSS_ARRAY_SIZE(_secure_service));
+    _secure_base_handle = base;
+    if (floss_smp_add_listener(_secure_smp_event, NULL) != FLOSS_OK)
+        _secure_base_handle = 0;
+#endif
     floss_le_add_listener(_ble_cfg_le_event, NULL);
 
     // Asked for before the restart, or back from an update the app sent (it reconnects)
@@ -842,6 +1148,16 @@ void ble_config_setup(const char *name, bool slow_beacon)
     }
 }
 
+static bool _ble_cfg_legacy_chord(const mapper_input_s *input)
+{
+    bool chord = input->presses[INPUT_CODE_START] &&
+                 input->presses[INPUT_CODE_SELECT];
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+    chord = chord && !input->presses[INPUT_CODE_HOME];
+#endif
+    return chord;
+}
+
 void ble_config_task(uint64_t now_us)
 {
     _ble_cfg_send_queued();
@@ -849,10 +1165,16 @@ void ble_config_task(uint64_t now_us)
     mapper_input_s in = {0};
     hover_access_safe(&in);
 
+#if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
+    _secure_task(now_us, &in);
+    if (_secure_mode)
+        return;
+#endif
+
     // Plus and Minus pressed together open the beacon (again). An app still talking keeps its
     // session. A link gone quiet (a browser closed its side but the computer kept the link, or a tab
     // crashed) is closed first, so the press starts afresh.
-    bool chord = in.presses[INPUT_CODE_START] && in.presses[INPUT_CODE_SELECT];
+    bool chord = _ble_cfg_legacy_chord(&in);
     if (chord && !_ble_cfg_chord && _ble_cfg_tx_handle)
     {
         if (_ble_cfg_conn == 0xFFFFu)
