@@ -1872,8 +1872,20 @@ static __attribute__((noinline)) void _bt_hal_switch_hid_liveness_poll(void)
 
 static void _bt_hal_on_disconnected(uint8_t reason)
 {
-    (void)reason;
     _bt_hal_session_closed();
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+    // A console-initiated ACL close should release the player slot. The HID
+    // callback can arrive before GAP; cancel the grace page in either order.
+    if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
+        (reason == FLOSS_HCI_ERR_REMOTE_USER_TERMINATED ||
+         reason == FLOSS_HCI_ERR_REMOTE_POWER_OFF))
+    {
+        _bt_hal_switch_resume_stop();
+        _bt_hal_shutdown();
+    }
+#else
+    (void)reason;
+#endif
 }
 
 static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
@@ -2951,6 +2963,17 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
         // session callback, the physical ACL teardown is still decisive:
         // start the same bounded reconnect/standby path exactly once.
         _bt_hal_switch_acl_down(gameplay_acl);
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+        // HID may already have begun reconnect grace when GAP reports why the
+        // ACL went away. Stop it before its first page if the host ended it.
+        if (gameplay_acl && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
+            (evt->status == FLOSS_HCI_ERR_REMOTE_USER_TERMINATED ||
+             evt->status == FLOSS_HCI_ERR_REMOTE_POWER_OFF))
+        {
+            _bt_hal_switch_resume_stop();
+            _bt_hal_shutdown();
+        }
+#endif
 #endif
         break;
     }
