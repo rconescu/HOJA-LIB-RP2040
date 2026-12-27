@@ -17,6 +17,8 @@
 #include "input/mapper.h"
 #include "input_shared_types.h"
 #include "usb/webusb.h"
+#include "devices/battery.h"
+#include "devices/fuelgauge.h"
 #include "utilities/static_config.h"
 #include "utilities/settings.h"
 #include "hoja.h"
@@ -24,6 +26,7 @@
 #include "secure_ble/passkey_input.h"
 #include "secure_ble/secure_channel.h"
 #include "secure_ble/hci_nonce.h"
+#define BLE_SECURE_STATUS_LEN (GCU_SECURE_FRAME_HEADER + 3u)
 #endif
 
 // Plus + Minus opens the beacon for this long: time to open the app, pick the gamepad in the
@@ -1045,6 +1048,22 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
             // This supports multi-read ATT replies without a timing guess.
             memcpy(_secure_reply, data, GCU_SECURE_FRAME_HEADER);
             _secure_reply_len = GCU_SECURE_FRAME_HEADER;
+            if (data[1] == GCU_SECURE_OP_STATUS)
+            {
+                // Read cached snapshots only; no ADC or flash work on the ATT path.
+                battery_status_s battery = {0};
+                fuelgauge_status_s gauge = {0};
+                battery_get_status(&battery);
+                fuelgauge_get_status(&gauge);
+                _secure_reply[14] = (uint8_t)((battery.connected ? 1u : 0u) |
+                    (battery.plugged ? 2u : 0u) | (battery.charging ? 4u : 0u) |
+                    (battery.charging_done ? 8u : 0u) | (gauge.connected ? 16u : 0u));
+                _secure_reply[15] = gauge.connected && gauge.display_available &&
+                                    gauge.display_percent <= 100u ? gauge.display_percent : 0xFFu;
+                _secure_reply[16] = gauge.connected && gauge.percent <= 100u ?
+                                    gauge.percent : 0xFFu;
+                _secure_reply_len = BLE_SECURE_STATUS_LEN;
+            }
             _secure_reply_sequence = _secure_frame_sequence(data);
             _secure_reply_pending = true;
         }
