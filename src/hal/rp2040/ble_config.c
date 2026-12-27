@@ -1177,7 +1177,10 @@ static void _secure_task(uint64_t now_us, const mapper_input_s *input)
     if (_secure_mode)
     {
         if (!_secure_policy_owned())
-            _secure_close = true;
+        {
+            _secure_exit(true);
+            return;
+        }
         if (_secure_channel.session.active)
         {
             gcu_secure_channel_tick(&_secure_channel, now_us, _ble_cfg_game,
