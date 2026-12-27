@@ -208,6 +208,7 @@ static gcu_secure_channel_t _secure_channel;
 static gcu_hci_nonce_t _secure_nonce;
 static gcu_passkey_input_t _secure_passkey;
 static floss_smp_config_t _secure_previous_smp;
+static floss_smp_config_t _secure_active_smp;
 static bool _secure_smp_saved;
 static uint8_t _secure_reply[BLE_SECURE_PING_REPLY_LEN];
 static bool _secure_reply_pending;
@@ -216,6 +217,27 @@ static void _secure_reply_clear(void)
 {
     memset(_secure_reply, 0, sizeof _secure_reply);
     _secure_reply_pending = false;
+}
+
+static bool _secure_policy_equal(const floss_smp_config_t *a,
+                                 const floss_smp_config_t *b)
+{
+    return a->io_capability == b->io_capability &&
+           a->pairable == b->pairable && a->bondable == b->bondable &&
+           a->mitm == b->mitm &&
+           a->secure_connections == b->secure_connections &&
+           a->secure_connections_only == b->secure_connections_only &&
+           a->min_key_size == b->min_key_size &&
+           a->local_keys == b->local_keys && a->peer_keys == b->peer_keys;
+}
+
+static bool _secure_policy_owned(void)
+{
+    if (!_secure_smp_saved)
+        return false;
+    floss_smp_config_t current;
+    floss_smp_get_config(&current);
+    return _secure_policy_equal(&current, &_secure_active_smp);
 }
 
 static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
@@ -931,6 +953,11 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
     // FLOSS starts SMP on ATT authentication errors even for a cached peer.
     if (!_secure_mode || conn != _secure_conn)
         return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
+    if (!_secure_policy_owned())
+    {
+        _secure_close = true;
+        return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
+    }
     if (!out || offset > 8)
         return -FLOSS_ATT_ERR_INVALID_OFFSET;
     if (!_secure_bond_confirmed || floss_smp_security_level(conn) != 4)
@@ -973,6 +1000,11 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
     if (!_secure_mode || conn != _secure_conn ||
         (flags & (FLOSS_GATT_WRITE_F_CMD | FLOSS_GATT_WRITE_F_PREPARED)))
         return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+    if (!_secure_policy_owned())
+    {
+        _secure_close = true;
+        return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+    }
     if (!_secure_bond_confirmed)
         return FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (offset || !data || len < GCU_SECURE_FRAME_HEADER)
@@ -1006,6 +1038,12 @@ static int _secure_reply_read(uint16_t conn, uint16_t attr_handle,
     (void)attr;
     if (!_secure_mode || conn != _secure_conn)
         return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
+    if (!_secure_policy_owned())
+    {
+        _secure_close = true;
+        _secure_reply_clear();
+        return -FLOSS_ATT_ERR_READ_NOT_PERMITTED;
+    }
     gcu_secure_channel_tick(&_secure_channel, sys_hal_now_us(),
                             _ble_cfg_game, _ble_cfg_allowed);
     if (!_secure_channel.session.active)
@@ -1056,7 +1094,10 @@ static void _secure_exit(bool disconnect_link)
     gcu_passkey_input_cancel(&_secure_passkey);
     if (_secure_smp_saved)
     {
-        floss_smp_set_config(&_secure_previous_smp);
+        // SInput or another owner may have changed the shared FLOSS policy.
+        // Do not overwrite its newer value with our old snapshot.
+        if (_secure_policy_owned())
+            floss_smp_set_config(&_secure_previous_smp);
         _secure_smp_saved = false;
     }
     if (advertising)
@@ -1135,6 +1176,8 @@ static void _secure_task(uint64_t now_us, const mapper_input_s *input)
     }
     if (_secure_mode)
     {
+        if (!_secure_policy_owned())
+            _secure_close = true;
         if (_secure_channel.session.active)
         {
             gcu_secure_channel_tick(&_secure_channel, now_us, _ble_cfg_game,
@@ -1203,6 +1246,7 @@ static void _secure_task(uint64_t now_us, const mapper_input_s *input)
         _secure_hold_since = 0;
         return;
     }
+    floss_smp_get_config(&_secure_active_smp);
     _secure_smp_saved = true;
     _secure_mode = true;
     _secure_mode_since = now_us;
