@@ -1000,6 +1000,11 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
         gcu_passkey_input_start(&_secure_passkey, evt->handle,
                                 sys_hal_now_us(), _secure_button_mask(&input));
     }
+    else if (evt->type == FLOSS_SMP_EVT_PAIRING_STARTED)
+    {
+        _secure_bond_confirmed = false;
+        gcu_secure_channel_close(&_secure_channel);
+    }
     else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED)
     {
         _secure_bond_confirmed = false;
