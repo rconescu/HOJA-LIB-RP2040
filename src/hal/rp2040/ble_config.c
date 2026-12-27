@@ -192,6 +192,9 @@ static uint64_t _secure_hold_since;
 static uint64_t _secure_mode_since;
 static uint64_t _secure_link_epoch;
 static uint16_t _secure_conn = 0xFFFFu;
+// Do not let a secure-mode link fall through to the HHL write handler while
+// its asynchronous disconnect is still pending.
+static uint16_t _secure_retiring_conn = 0xFFFFu;
 static gcu_secure_channel_t _secure_channel;
 static gcu_hci_nonce_t _secure_nonce;
 static gcu_passkey_input_t _secure_passkey;
@@ -673,7 +676,7 @@ static uint8_t _ble_cfg_rx_write(uint16_t conn, uint16_t attr_handle, const flos
                                  uint16_t offset, const uint8_t *data, uint16_t len, uint8_t flags)
 {
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
-    if (_secure_mode)
+    if (_secure_mode || conn == _secure_retiring_conn)
         return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
 #endif
     (void)attr_handle;
@@ -810,6 +813,8 @@ static void _ble_cfg_le_event(const floss_le_evt_t *evt, void *user)
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
             if (evt->handle == _secure_conn)
                 _secure_exit(false);
+            if (evt->handle == _secure_retiring_conn)
+                _secure_retiring_conn = 0xFFFFu;
 #endif
             if (evt->handle == _ble_cfg_conn)
                 _ble_cfg_link_closed();
@@ -955,6 +960,8 @@ static uint16_t _secure_button_mask(const mapper_input_s *input)
 static void _secure_exit(bool disconnect_link)
 {
     uint16_t conn = _secure_conn;
+    if (conn != 0xFFFFu)
+        _secure_retiring_conn = conn;
     bool advertising = _secure_mode && _ble_cfg_beacon_until && conn == 0xFFFFu;
     _secure_mode = false;
     _secure_conn = 0xFFFFu;
@@ -1127,6 +1134,7 @@ void ble_config_setup(const char *name, bool slow_beacon)
     _secure_mode = false;
     _secure_smp_saved = false;
     _secure_conn = 0xFFFFu;
+    _secure_retiring_conn = 0xFFFFu;
     _secure_close = false;
     _secure_hold_since = 0;
     _secure_mode_since = 0;
