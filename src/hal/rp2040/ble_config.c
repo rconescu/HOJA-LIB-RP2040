@@ -447,6 +447,15 @@ static bool _ble_cfg_sink_send(const uint8_t *data, uint16_t size)
     return _ble_cfg_send(BLE_CFG_TO_APP_DATA, data, size);
 }
 
+static const webusb_sink_s _ble_cfg_sink;
+
+static bool _ble_cfg_sink_send_session(webusb_session_s session,
+                                       const uint8_t *data, uint16_t size)
+{
+    return session.sink == &_ble_cfg_sink && _ble_cfg_allowed &&
+           webusb_session_current(session) && _ble_cfg_sink_send(data, size);
+}
+
 // The live input report: the newest one wins, so it goes only when nothing else waits on the link.
 // A slow link (the ESP32 empties its LE queue slower than 125 reports a second) would otherwise fill
 // the queue with input nobody wants any more, and the app's replies would wait behind it.
@@ -469,6 +478,7 @@ static bool _ble_cfg_sink_ready(int timeout_ms)
 
 static const webusb_sink_s _ble_cfg_sink = {
     .send = _ble_cfg_sink_send,
+    .send_session = _ble_cfg_sink_send_session,
     .send_input = _ble_cfg_sink_send_input,
     .ready = _ble_cfg_sink_ready,
 };
