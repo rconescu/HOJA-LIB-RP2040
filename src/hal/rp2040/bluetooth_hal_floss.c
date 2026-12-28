@@ -1322,6 +1322,7 @@ static void _bt_hal_wii_unknown_cid(uint16_t handle, uint16_t cid)
 /********* Reconnecting ************************/
 
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+static void _bt_hal_call_done(bool connected);
 static void _bt_hal_host_auto_stop(void)
 {
     if (_host_page_timer_ready)
@@ -1382,6 +1383,10 @@ static void _bt_hal_host_auto_advance(void)
 {
     // A synchronous bond/page failure skips just this host. Each address is
     // attempted once; no timer or callback can restart the completed sweep.
+    // A previous page may have reached ACL but not HID. Its answer timer must
+    // not end the next host's turn early.
+    floss_timer_stop(&_call_timer);
+    _call_handle = BT_HAL_NO_HANDLE;
     while (_host_sweeping && ++_host_page_index < _host_page_count)
     {
         if (_bt_hal_host_page(&_host_pages[_host_page_index]))
@@ -1390,8 +1395,12 @@ static void _bt_hal_host_auto_advance(void)
             return;
         }
     }
+    const bool auto_call = autodetect_bt_calling();
     _bt_hal_host_auto_stop();
-    _bt_hal_set_discoverable(true);
+    if (auto_call)
+        _bt_hal_call_done(false); // Auto may now try its next host mode.
+    else
+        _bt_hal_set_discoverable(true);
 }
 
 static void _bt_hal_host_page_tick(floss_timer_t *timer, void *arg)
@@ -1421,8 +1430,12 @@ static void _bt_hal_host_page_tick(floss_timer_t *timer, void *arg)
     if (++_host_cancel_polls >= BT_HAL_HOST_CANCEL_POLLS)
     {
         // Never call another host while HID teardown is stuck.
+        const bool auto_call = autodetect_bt_calling();
         _bt_hal_host_auto_stop();
-        _bt_hal_set_discoverable(true);
+        if (auto_call)
+            _bt_hal_call_done(false);
+        else
+            _bt_hal_set_discoverable(true);
         return;
     }
     floss_timer_start(timer, BT_HAL_HOST_CANCEL_POLL_US);
@@ -1431,7 +1444,7 @@ static void _bt_hal_host_page_tick(floss_timer_t *timer, void *arg)
 static bool _bt_hal_host_auto_begin(void)
 {
     _bt_hal_host_auto_stop();
-    if (_pairing_mode || _cfg_hold || _shutdown_pending || autodetect_bt_calling() ||
+    if (_pairing_mode || _cfg_hold || _shutdown_pending ||
         core_current_reportformat() != CORE_REPORTFORMAT_SWPRO)
         return false;
     console_hosts_s hosts;
@@ -1621,6 +1634,16 @@ static void _bt_hal_call_timeout(floss_timer_t *t, void *arg)
         return;
     if (_call_handle != BT_HAL_NO_HANDLE)
         floss_gap_disconnect(_call_handle, FLOSS_HCI_ERR_REMOTE_USER_TERMINATED);
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+    if (_host_sweeping)
+    {
+        // An answered ACL is not yet a usable controller. Cancel this page,
+        // settle its teardown, and give the remaining saved hosts their turn.
+        _call_handle = BT_HAL_NO_HANDLE;
+        _bt_hal_host_page_tick(&_host_page_timer, NULL);
+        return;
+    }
+#endif
     _bt_hal_call_done(false);
 }
 
@@ -3736,8 +3759,32 @@ bool transport_bt_host_paired(core_reportformat_t format)
     {
     case CORE_REPORTFORMAT_SWPRO:
         // The Switch pairs over USB: its address and the key it gave us
-        return _bt_hal_is_stored_identity_valid(gamepad_config->host_mac_switch) &&
-               _bt_hal_is_stored_identity_valid(switchpair_config->link_key);
+        if (_bt_hal_is_stored_identity_valid(gamepad_config->host_mac_switch) &&
+            _bt_hal_is_stored_identity_valid(switchpair_config->link_key))
+            return true;
+#if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL
+        // Auto's Switch turn must not disappear when the HHL slot is empty but
+        // an owner-selected secondary host remains. The optional sweep may
+        // also use any saved secondary in automatic mode.
+        console_hosts_s hosts;
+        if (console_hosts_load(&hosts))
+        {
+#if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
+            const bool route_supported = true;
+#else
+            const bool route_supported = hosts.selected != CONSOLE_HOSTS_AUTO;
+#endif
+            if (route_supported)
+            {
+                console_host_s attempts[CONSOLE_HOSTS_ATTEMPTS_MAX];
+                uint8_t count = console_hosts_plan_attempts(&hosts,
+                    gamepad_config->host_mac_switch, switchpair_config->link_key, attempts);
+                memset(attempts, 0, sizeof(attempts));
+                return count > 0;
+            }
+        }
+#endif
+        return false;
 
     case CORE_REPORTFORMAT_WII:
         return _bt_hal_is_stored_identity_valid(gamepad_config->host_mac_wii);
