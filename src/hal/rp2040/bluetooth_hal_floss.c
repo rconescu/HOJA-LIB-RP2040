@@ -1892,7 +1892,8 @@ static void _bt_hal_session_closed(void)
 }
 
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
-    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
 static __attribute__((noinline)) void _bt_hal_switch_acl_down(bool gameplay_acl)
 {
     // HID normally handles this first. The GAP fallback covers a missed HID
@@ -3096,11 +3097,13 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
             _bt_hal_shutdown();
         }
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
-    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
         // HID normally delivers its own disconnect first. If it missed the
         // session callback, the physical ACL teardown is still decisive:
         // start the same bounded reconnect/standby path exactly once.
         _bt_hal_switch_acl_down(gameplay_acl);
+#endif
 #if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
         // HID may already have begun reconnect grace when GAP reports why the
         // ACL went away. Stop it before its first page if the host ended it.
@@ -3112,7 +3115,6 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
             _bt_hal_switch_resume_stop();
             _bt_hal_shutdown();
         }
-#endif
 #endif
         break;
     }
@@ -3544,7 +3546,8 @@ static void _bt_hal_task(uint64_t timestamp)
 #endif
 
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
-    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
     // A torn-down HID session can occasionally miss its application callback
     // while GAP has already advanced. Do not leave the pad running indefinitely
     // with an application-side connected flag and no report channel.
