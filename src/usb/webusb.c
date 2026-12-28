@@ -58,9 +58,29 @@ static atomic_uint _webusb_sink_generation = 2u;
 #define WEBUSB_DEFERRED_LEN 4
 static uint8_t _webusb_deferred[WEBUSB_DEFERRED_LEN][64];
 static uint8_t _webusb_deferred_size[WEBUSB_DEFERRED_LEN];
-static uint32_t _webusb_deferred_generation[WEBUSB_DEFERRED_LEN];
-static volatile uint8_t _webusb_deferred_head = 0;
-static volatile uint8_t _webusb_deferred_tail = 0;
+static webusb_session_s _webusb_deferred_session[WEBUSB_DEFERRED_LEN];
+static uint8_t _webusb_deferred_head = 0;
+static uint8_t _webusb_deferred_tail = 0;
+static atomic_flag _webusb_deferred_lock = ATOMIC_FLAG_INIT;
+
+// Both processors' task and callback paths can produce a reply. Keep the
+// critical section short and bounded; never call a transport with it held.
+static bool _webusb_deferred_lock_enter(uint32_t *irq)
+{
+    *irq = sys_hal_irq_save();
+    for (unsigned attempt = 0; attempt < 128u; ++attempt)
+        if (!atomic_flag_test_and_set_explicit(&_webusb_deferred_lock,
+                                                memory_order_acquire))
+            return true;
+    sys_hal_irq_restore(*irq);
+    return false;
+}
+
+static void _webusb_deferred_lock_leave(uint32_t irq)
+{
+    atomic_flag_clear_explicit(&_webusb_deferred_lock, memory_order_release);
+    sys_hal_irq_restore(irq);
+}
 // The task loop's core (hoja.c _hoja_task_1), where TinyUSB runs
 #if HOJA_BSP_CORES > 1
 #define WEBUSB_USB_CORE 1u
@@ -79,7 +99,14 @@ void webusb_set_sink(const webusb_sink_s *sink)
     atomic_store_explicit(&_webusb_sink_core,
                           sink ? sys_hal_core_num() : WEBUSB_USB_CORE,
                           memory_order_release);
-    _webusb_deferred_tail = _webusb_deferred_head;
+    uint32_t irq;
+    if (_webusb_deferred_lock_enter(&irq))
+    {
+        _webusb_deferred_tail = _webusb_deferred_head;
+        _webusb_deferred_lock_leave(irq);
+    }
+    // If another core held the queue for the bounded lock attempt, stale
+    // entries still carry their old session and are discarded on drain.
     atomic_fetch_add_explicit(&_webusb_sink_generation, 1u, memory_order_release);
 }
 
@@ -128,7 +155,7 @@ bool webusb_set_sink_if_current(const webusb_sink_s *expected,
 uint8_t _webusb_focused_hover = 0;
 uint8_t _webusb_report_mode = WEBUSB_INPUT_RAW;
 
-bool _ready_to_go = false;
+static atomic_bool _ready_to_go = false;
 
 static void _webusb_mark_unready(void)
 {
@@ -158,36 +185,54 @@ bool webusb_ready_blocking(int timeout)
 }
 
 
-static bool _webusb_defer(const uint8_t *data, uint16_t size, uint32_t generation)
+static bool _webusb_defer(const uint8_t *data, uint16_t size,
+                          webusb_session_s session)
 {
+    uint32_t irq;
+    if (!_webusb_deferred_lock_enter(&irq))
+        return false;
     bool queued = false;
-    uint32_t irq = sys_hal_irq_save();
     uint8_t next = (uint8_t)((_webusb_deferred_head + 1u) % WEBUSB_DEFERRED_LEN);
-    if (next != _webusb_deferred_tail && size <= 64)
+    if (webusb_session_current(session) && next != _webusb_deferred_tail &&
+        size <= 64u)
     {
         memcpy(_webusb_deferred[_webusb_deferred_head], data, size);
         _webusb_deferred_size[_webusb_deferred_head] = (uint8_t)size;
-        _webusb_deferred_generation[_webusb_deferred_head] = generation;
-        atomic_thread_fence(memory_order_release);
+        _webusb_deferred_session[_webusb_deferred_head] = session;
         _webusb_deferred_head = next;
         queued = true;
     }
-    sys_hal_irq_restore(irq);
+    _webusb_deferred_lock_leave(irq);
     return queued;
 }
 
 static void _webusb_send_deferred(void)
 {
-    while (_webusb_deferred_tail != _webusb_deferred_head)
+    for (;;)
     {
+        uint32_t irq;
+        if (!_webusb_deferred_lock_enter(&irq))
+            return;
+        if (_webusb_deferred_tail == _webusb_deferred_head)
+        {
+            _webusb_deferred_lock_leave(irq);
+            return;
+        }
         uint8_t i = _webusb_deferred_tail;
-        if (_webusb_deferred_generation[i] ==
-            atomic_load_explicit(&_webusb_sink_generation, memory_order_acquire) &&
-            !_webusb_sink->send(_webusb_deferred[i], _webusb_deferred_size[i]))
-            _webusb_mark_unready();
+        uint8_t data[64];
+        const uint8_t size = _webusb_deferred_size[i];
+        const webusb_session_s session = _webusb_deferred_session[i];
+        memcpy(data, _webusb_deferred[i], size);
         _webusb_deferred_tail = (uint8_t)((i + 1u) % WEBUSB_DEFERRED_LEN);
+        _webusb_deferred_lock_leave(irq);
+        if (webusb_session_current(session) && !_webusb_sink->send(data, size))
+            _webusb_mark_unready();
     }
 }
+
+#if defined(HOJA_WEBUSB_TEST) && HOJA_WEBUSB_TEST
+void webusb_test_drain_deferred(void) { _webusb_send_deferred(); }
+#endif
 
 bool webusb_send_bulk_session(webusb_session_s session,
                               const uint8_t *data, uint16_t size)
@@ -197,7 +242,7 @@ bool webusb_send_bulk_session(webusb_session_s session,
 
     if (sys_hal_core_num() != atomic_load_explicit(&_webusb_sink_core,
                                                     memory_order_acquire))
-        return _webusb_defer(data, size, session.generation);
+        return _webusb_defer(data, size, session);
 
     if (!_webusb_sink->send(data, size))
     {
