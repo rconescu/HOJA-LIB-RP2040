@@ -41,6 +41,18 @@ const webusb_sink_s *webusb_get_sink(void);
 bool webusb_set_sink_if_current(const webusb_sink_s *expected,
                                 const webusb_sink_s *replacement);
 
+// A queued configuration operation keeps this ticket until its reply. The
+// generation changes even when the same transport reconnects and reclaims
+// the sink. NULL sink denotes USB; generation zero is invalid.
+typedef struct {
+    const webusb_sink_s *sink;
+    uint32_t generation;
+} webusb_session_s;
+webusb_session_s webusb_session_capture(void);
+bool webusb_session_current(webusb_session_s session);
+bool webusb_send_bulk_session(webusb_session_s session,
+                              const uint8_t *data, uint16_t size);
+
 bool webusb_outputting_check();
 // Nothing reads the app's traffic any more (the dongle says so): the live report stops until the
 // app's next command
