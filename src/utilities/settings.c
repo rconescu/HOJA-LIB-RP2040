@@ -373,11 +373,11 @@ void settings_config_command_session(cfg_block_t block, uint8_t command, uint8_t
         break;
 
         case CFG_BLOCK_HOVER:
-            hover_config_command(command, webusb_command_confirm_cb);
+            hover_config_command_session(command, webusb_command_confirm_cb, session);
         break;
 
         case CFG_BLOCK_ANALOG:
-            analog_config_command(command, webusb_command_confirm_cb);
+            analog_config_command_session(command, webusb_command_confirm_cb, session);
         break;
 
         case CFG_BLOCK_RGB:
@@ -397,7 +397,7 @@ void settings_config_command_session(cfg_block_t block, uint8_t command, uint8_t
         break;
 
         case CFG_BLOCK_INPUT:
-            mapper_config_command(command, webusb_command_confirm_cb);
+            mapper_config_command_session(command, webusb_command_confirm_cb, session);
         break;
     }
 }

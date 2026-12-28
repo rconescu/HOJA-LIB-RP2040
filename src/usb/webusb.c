@@ -506,6 +506,17 @@ void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success,
                                       cmd, success, data, size);
 }
 
+void webusb_command_confirm_owned(webreport_cmd_confirm_t cb, webusb_session_s session,
+                                  uint8_t config_block, uint8_t cmd, bool success,
+                                  uint8_t *data, uint32_t size)
+{
+    if (cb == webusb_command_confirm_cb)
+        webusb_command_confirm_cb_session(session, config_block, cmd,
+                                          success, data, size);
+    else if (cb)
+        cb(config_block, cmd, success, data, size);
+}
+
 // The app keeps the blocks it read before and reads again only those whose CRC32 changed. Two
 // packets: [id][0 config blocks][count][CRC32 LE...] and [id][1 static blocks][count][CRC32 LE...],
 // each block's CRC over exactly the bytes a read of it sends (static blocks refreshed first).

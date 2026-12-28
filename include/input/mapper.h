@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "settings_shared_types.h"
+#include "usb/webusb.h"
 #include "input_shared_types.h"
 #include "hoja_shared_types.h"
 
@@ -12,6 +13,8 @@
 void dpad_translate_input(bool digital[4]);
 int mapper_joystick_concat(int center, int neg, int pos);
 void mapper_config_command(mapper_cmd_t cmd, webreport_cmd_confirm_t cb);
+void mapper_config_command_session(mapper_cmd_t cmd, webreport_cmd_confirm_t cb,
+                                   webusb_session_s session);
 
 void mapper_init();
 const inputConfigSlot_s *mapper_get_active_profile(void);

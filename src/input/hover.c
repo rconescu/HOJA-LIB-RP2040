@@ -367,6 +367,13 @@ mapper_input_s hover_access_boot()
 
 void hover_config_command(uint8_t cmd, webreport_cmd_confirm_t cb)
 {
+    hover_config_command_session(cmd, cb, webusb_session_capture());
+}
+
+void hover_config_command_session(uint8_t cmd, webreport_cmd_confirm_t cb,
+                                  webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     uint8_t calibrate_ch = cmd & 0x3F;
     uint8_t instruction = (cmd >> 6);
 
@@ -385,14 +392,14 @@ void hover_config_command(uint8_t cmd, webreport_cmd_confirm_t cb)
             (calibrate_ch >= MAPPER_INPUT_COUNT ||
              input_static.input_info[calibrate_ch].input_type != MAPPER_INPUT_TYPE_HOVER))
         {
-            cb(CFG_BLOCK_HOVER, cmd, false, NULL, 0);
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_HOVER, cmd, false, NULL, 0);
             return;
         }
         hover_calibrate_start( (calibrate_ch==0x3F) ? 0xFF : calibrate_ch );
         break;
     }
 
-    cb(CFG_BLOCK_HOVER, cmd, true, NULL, 0);
+    webusb_command_confirm_owned(cb, session, CFG_BLOCK_HOVER, cmd, true, NULL, 0);
 }
 
 void hover_task(uint64_t timestamp)

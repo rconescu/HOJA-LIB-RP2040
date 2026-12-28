@@ -6,6 +6,7 @@
 #include "input_shared_types.h"
 #include "utilities/interval.h"
 #include "settings_shared_types.h"
+#include "usb/webusb.h"
 
 #define ANALOG_POLL_INTERVAL 500 
 
@@ -24,6 +25,8 @@ void analog_init();
 void analog_access_safe(analog_data_s *out, analog_access_t type);
 
 void analog_config_command(analog_cmd_t cmd, webreport_cmd_confirm_t cb);
+void analog_config_command_session(analog_cmd_t cmd, webreport_cmd_confirm_t cb,
+                                   webusb_session_s session);
 void analog_task(uint64_t timestamp);
 
 #endif

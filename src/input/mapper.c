@@ -1059,13 +1059,20 @@ void _set_raw_output_profile(core_reportformat_t format)
 
 void mapper_config_command(mapper_cmd_t cmd, webreport_cmd_confirm_t cb)
 {
+    mapper_config_command_session(cmd, cb, webusb_session_capture());
+}
+
+void mapper_config_command_session(mapper_cmd_t cmd, webreport_cmd_confirm_t cb,
+                                   webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     switch(cmd)
     {
         case MAPPER_CMD_REFRESH:
         if(_webusb_remap_preview)
             _set_raw_output_profile(_webusb_remap_format);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_ALL:
@@ -1079,73 +1086,73 @@ void mapper_config_command(mapper_cmd_t cmd, webreport_cmd_confirm_t cb)
         if(_webusb_remap_preview)
             _set_raw_output_profile(_webusb_remap_format);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_SWITCH:
         _mapper_set_defaults(input_config->input_profile_switch, default_codes_switch, default_static_switch, _switch_output_types);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_XINPUT:
         _mapper_set_defaults(input_config->input_profile_xinput, default_codes_xinput, default_static_xinput, _xinput_output_types);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_SNES:
         _mapper_set_defaults(input_config->input_profile_snes, default_codes_snes, default_static_snes, _snes_output_types);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_N64:
         _mapper_set_defaults(input_config->input_profile_n64, default_codes_n64, default_static_n64, _n64_output_types);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_GAMECUBE:
         _mapper_set_defaults(input_config->input_profile_gamecube, default_codes_gamecube, default_static_gamecube, _gamecube_output_types);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_SINPUT:
         _mapper_set_defaults(input_config->input_profile_sinput, default_codes_sinput, default_static_sinput, _sinput_output_types);
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_SWITCH:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_SWPRO, WII_PROFILE_NUNCHUK);
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_XINPUT:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_XINPUT, WII_PROFILE_NUNCHUK);
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_SNES:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_SNES, WII_PROFILE_NUNCHUK);
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_N64:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_N64, WII_PROFILE_NUNCHUK);
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_GAMECUBE:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_GAMECUBE, WII_PROFILE_NUNCHUK);
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_SINPUT:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_SINPUT, WII_PROFILE_NUNCHUK);
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_DEFAULT_WII_NUNCHUK:
@@ -1154,18 +1161,18 @@ void mapper_config_command(mapper_cmd_t cmd, webreport_cmd_confirm_t cb)
         _mapper_set_wii_defaults((mapper_wii_profile_t)(cmd - MAPPER_CMD_DEFAULT_WII_NUNCHUK));
         input_config->wii_profile_version = CFG_INPUT_WII_PROFILE_VERSION;
         anm_authentic_refresh();
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         case MAPPER_CMD_WEBUSB_WII_NUNCHUK:
         case MAPPER_CMD_WEBUSB_WII_CLASSIC:
         case MAPPER_CMD_WEBUSB_WII_SIDEWAYS:
         _mapper_webusb_preview_begin(CORE_REPORTFORMAT_WII, (mapper_wii_profile_t)(cmd - MAPPER_CMD_WEBUSB_WII_NUNCHUK));
-        cb(CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
         default:
-        cb(CFG_BLOCK_INPUT, cmd, false, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, false, NULL, 0);
         break;
     }
 }

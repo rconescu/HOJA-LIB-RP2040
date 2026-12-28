@@ -242,6 +242,13 @@ void analog_angle_distance_to_coordinate(float angle, float distance, int16_t *o
 
 void analog_config_command(analog_cmd_t cmd, webreport_cmd_confirm_t cb)
 {
+    analog_config_command_session(cmd, cb, webusb_session_capture());
+}
+
+void analog_config_command_session(analog_cmd_t cmd, webreport_cmd_confirm_t cb,
+                                   webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     float angle = 0.0f;
     float distance = 0.0f;
     bool do_cb = false;
@@ -249,7 +256,7 @@ void analog_config_command(analog_cmd_t cmd, webreport_cmd_confirm_t cb)
     switch(cmd)
     {
         default:
-        cb(CFG_BLOCK_ANALOG, cmd, false, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_ANALOG, cmd, false, NULL, 0);
         break;
 
         case ANALOG_CMD_CALIBRATE_START:
@@ -271,7 +278,7 @@ void analog_config_command(analog_cmd_t cmd, webreport_cmd_confirm_t cb)
             uint8_t buffer_l[8] = {0};
             memcpy(buffer_l, &angle, sizeof(float));
             memcpy(buffer_l+4, &distance, sizeof(float));
-            cb(CFG_BLOCK_ANALOG, cmd, true, buffer_l, 8);
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_ANALOG, cmd, true, buffer_l, 8);
             return;
         break;
 
@@ -281,13 +288,13 @@ void analog_config_command(analog_cmd_t cmd, webreport_cmd_confirm_t cb)
             uint8_t buffer_r[8] = {0};
             memcpy(buffer_r, &angle, sizeof(float));
             memcpy(buffer_r+4, &distance, sizeof(float));
-            cb(CFG_BLOCK_ANALOG, cmd, true, buffer_r, 8);
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_ANALOG, cmd, true, buffer_r, 8);
             return;
         break;
     }
 
     if(do_cb)
-        cb(CFG_BLOCK_ANALOG, cmd, true, NULL, 0);
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_ANALOG, cmd, true, NULL, 0);
 }
 
 bool _is_analog_dist_changed(analog_data_s *current)

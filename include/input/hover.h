@@ -10,12 +10,15 @@
 #include <stdbool.h>
 #include "input_shared_types.h"
 #include "settings_shared_types.h"
+#include "usb/webusb.h"
 
 void hover_task(uint64_t timestamp);
 mapper_input_s hover_access_boot();
 void hover_access_safe(mapper_input_s *out);
 void hover_init();
 void hover_config_command(uint8_t cmd, webreport_cmd_confirm_t cb);
+void hover_config_command_session(uint8_t cmd, webreport_cmd_confirm_t cb,
+                                  webusb_session_s session);
 
 // True when a trigger (0 left, 1 right) is fitted as mechanical: chosen by the owner, or found by
 // auto detection. Always false on boards without HOJA_MECHANICAL_TRIGGERS.
