@@ -1085,7 +1085,8 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
         return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (!_secure_channel.session.active)
     {
-        if (webusb_get_sink() != NULL)
+        webusb_session_s unclaimed = webusb_session_capture();
+        if (!unclaimed.generation || unclaimed.sink != NULL)
             return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
         _secure_reply_clear();
         uint8_t bytes[8];
@@ -1100,7 +1101,11 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
                                       _ble_cfg_game, _ble_cfg_allowed))
             return -FLOSS_ATT_ERR_UNLIKELY;
         gcu_secure_channel_security(&_secure_channel, conn, _secure_link_epoch, 4);
-        webusb_set_sink(&_secure_webusb_sink);
+        if (!webusb_set_sink_if_session(unclaimed, &_secure_webusb_sink))
+        {
+            gcu_secure_channel_close(&_secure_channel);
+            return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
+        }
         _secure_webusb_session = webusb_session_capture();
         _secure_webusb_fenced = false;
         if (!webusb_session_current(_secure_webusb_session))

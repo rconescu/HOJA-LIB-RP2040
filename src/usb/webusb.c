@@ -89,9 +89,25 @@ static void _webusb_deferred_lock_leave(uint32_t irq)
 #endif
 static atomic_uint _webusb_sink_core = WEBUSB_USB_CORE;
 
-void webusb_set_sink(const webusb_sink_s *sink)
+// The even generation is the session identity. A setter atomically claims it
+// by making it odd before touching the sink, so a conditional close cannot
+// overwrite a newer transport that arrived after its check.
+static uint32_t _webusb_sink_claim(void)
 {
-    atomic_fetch_add_explicit(&_webusb_sink_generation, 1u, memory_order_acq_rel);
+    uint32_t prior;
+    for (;;) {
+        prior = atomic_load_explicit(&_webusb_sink_generation, memory_order_acquire);
+        if (prior & 1u)
+            continue;
+        uint32_t expected = prior;
+        if (atomic_compare_exchange_weak_explicit(&_webusb_sink_generation,
+                &expected, prior + 1u, memory_order_acq_rel, memory_order_acquire))
+            return prior;
+    }
+}
+
+static void _webusb_sink_replace_claimed(uint32_t prior, const webusb_sink_s *sink)
+{
     // A session ended or began elsewhere: the game gets its input back
     mapper_hold_game_inputs(false);
     atomic_store_explicit(&_webusb_sink, sink ? sink : &_webusb_usb_sink,
@@ -107,7 +123,15 @@ void webusb_set_sink(const webusb_sink_s *sink)
     }
     // If another core held the queue for the bounded lock attempt, stale
     // entries still carry their old session and are discarded on drain.
-    atomic_fetch_add_explicit(&_webusb_sink_generation, 1u, memory_order_release);
+    atomic_store_explicit(&_webusb_sink_generation, prior + 2u, memory_order_release);
+}
+
+void webusb_set_sink(const webusb_sink_s *sink)
+{
+    uint32_t irq = sys_hal_irq_save();
+    uint32_t prior = _webusb_sink_claim();
+    _webusb_sink_replace_claimed(prior, sink);
+    sys_hal_irq_restore(irq);
 }
 
 const webusb_sink_s *webusb_get_sink(void)
@@ -144,10 +168,20 @@ bool webusb_session_current(webusb_session_s session)
 bool webusb_set_sink_if_session(webusb_session_s expected,
                                 const webusb_sink_s *replacement)
 {
-    if (!webusb_session_current(expected))
+    if (!expected.generation || (expected.generation & 1u))
         return false;
-    webusb_set_sink(replacement);
-    return true;
+    uint32_t irq = sys_hal_irq_save();
+    uint32_t prior = expected.generation;
+    bool claimed = atomic_compare_exchange_strong_explicit(&_webusb_sink_generation,
+        &prior, expected.generation + 1u, memory_order_acq_rel, memory_order_acquire);
+    bool matched = claimed && expected.sink == webusb_get_sink();
+    if (matched)
+        _webusb_sink_replace_claimed(expected.generation, replacement);
+    else if (claimed)
+        atomic_store_explicit(&_webusb_sink_generation, expected.generation,
+                              memory_order_release);
+    sys_hal_irq_restore(irq);
+    return matched;
 }
 
 bool webusb_set_sink_if_current(const webusb_sink_s *expected,
@@ -155,10 +189,15 @@ bool webusb_set_sink_if_current(const webusb_sink_s *expected,
 {
     // Sink changes originate in the transport task. A delayed disconnect
     // from an older owner must leave a newer transport's session intact.
-    if (webusb_get_sink() != expected)
-        return false;
-    webusb_set_sink(replacement);
-    return true;
+    uint32_t irq = sys_hal_irq_save();
+    uint32_t prior = _webusb_sink_claim();
+    bool matched = webusb_get_sink() == expected;
+    if (matched)
+        _webusb_sink_replace_claimed(prior, replacement);
+    else
+        atomic_store_explicit(&_webusb_sink_generation, prior, memory_order_release);
+    sys_hal_irq_restore(irq);
+    return matched;
 }
 
 uint8_t _webusb_focused_hover = 0;
