@@ -142,6 +142,7 @@ static bool _ble_cfg_chord = false;        // Plus + Minus were down at the last
 static uint16_t _ble_cfg_conn = 0xFFFFu;   // The app's LE link
 static bool _ble_cfg_allowed = false;
 static const webusb_sink_s *_ble_cfg_prev_sink = NULL;
+static webusb_session_s _ble_cfg_session;
 
 static bool _ble_cfg_code_wanted = false; // The app asked for a code (sent from the task)
 static bool _ble_cfg_entering = false;
@@ -536,11 +537,13 @@ static void _ble_cfg_allow(bool allowed)
         // The app's traffic comes here until it disconnects, then goes back (USB, or the dongle)
         _ble_cfg_prev_sink = webusb_get_sink();
         webusb_set_sink(&_ble_cfg_sink);
+        _ble_cfg_session = webusb_session_capture();
         _ble_cfg_link_report();
     }
     else
     {
-        webusb_set_sink_if_current(&_ble_cfg_sink, _ble_cfg_prev_sink);
+        webusb_set_sink_if_session(_ble_cfg_session, _ble_cfg_prev_sink);
+        _ble_cfg_session = (webusb_session_s){0};
         _ble_cfg_prev_sink = NULL;
     }
 }

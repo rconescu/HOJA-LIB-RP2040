@@ -2044,6 +2044,7 @@ typedef struct
 } bt_hal_dongle_config_rx_s;
 
 static const webusb_sink_s _bt_hal_dongle_webusb_sink;
+static webusb_session_s _bt_hal_dongle_session;
 static bt_hal_dongle_config_rx_s _dongle_config_rx[BT_HAL_DONGLE_CONFIG_RX_LEN];
 static uint8_t _dongle_config_rx_head = 0;
 static uint8_t _dongle_config_rx_tail = 0;
@@ -3715,7 +3716,8 @@ void transport_dongle_stop(void)
 {
     // The radio stays up for whatever comes next (Auto mode moving on to a host restarts it)
     ble_config_dongle_stopped();
-    webusb_set_sink_if_current(&_bt_hal_dongle_webusb_sink, NULL);
+    webusb_set_sink_if_session(_bt_hal_dongle_session, NULL);
+    _bt_hal_dongle_session = (webusb_session_s){0};
     if (_dongle_rel)
     {
         _dongle_rel = NULL;
@@ -3759,6 +3761,7 @@ bool transport_dongle_init(core_params_s *params)
         return false;
     }
     webusb_set_sink(&_bt_hal_dongle_webusb_sink);
+    _bt_hal_dongle_session = webusb_session_capture();
     _dongle_running = true;
     return true;
 }
