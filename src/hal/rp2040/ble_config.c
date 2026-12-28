@@ -286,6 +286,11 @@ static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
         return false;
     switch (packet[0])
     {
+#if defined(HOJA_GCU_R4K_HOST_CONFIG) && HOJA_GCU_R4K_HOST_CONFIG
+    // Host metadata only. The existing B1 handler has no write operation;
+    // keep B2 host selection/classification outside this secure subset.
+    case 0xB1u: return size == 3u && packet[1] == 1u;
+#endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     case 0xB3u: return true;
 #endif
