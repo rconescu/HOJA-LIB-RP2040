@@ -358,6 +358,11 @@ static floss_timer_t _wii_teardown_timer;
 static floss_timer_t _wii_stall_timer;
 static uint32_t _wii_link_lost_deadline_ms = 0; // 0 while connected or before the first link
 static uint16_t _wii_acl_handle = BT_HAL_NO_HANDLE;
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+// The ACL may ultimately report a local 0x16 after the peer first closed a
+// HID channel. Keep only that session's handle; a timeout still reconnects.
+static uint16_t _grip_peer_channel_handle = BT_HAL_NO_HANDLE;
+#endif
 static uint16_t _wii_teardown_handle = BT_HAL_NO_HANDLE;
 static uint32_t _wii_last_report_ms = 0;
 static bool _wii_radio_cycling = false;
@@ -1632,6 +1637,9 @@ static void _bt_hal_call_link_up(const floss_gap_evt_t *evt)
 
 static void _bt_hal_on_connected(const floss_addr_t *host)
 {
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+    _grip_peer_channel_handle = BT_HAL_NO_HANDLE;
+#endif
 #if defined(HOJA_GCU_R4K_HOST_AUTO) && HOJA_GCU_R4K_HOST_AUTO
     if (_host_sweeping)
     {
@@ -1882,13 +1890,20 @@ static __attribute__((noinline)) void _bt_hal_switch_hid_liveness_poll(void)
 static void _bt_hal_on_disconnected(uint8_t reason)
 {
     GRIP_TRACE(GCU_GRIP_TRACE_HID_DISCONNECT, reason, _wii_acl_handle);
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+    const bool peer_channel_closed =
+        _grip_peer_channel_handle != BT_HAL_NO_HANDLE &&
+        _grip_peer_channel_handle == _wii_acl_handle;
+    _grip_peer_channel_handle = BT_HAL_NO_HANDLE;
+#endif
     _bt_hal_session_closed();
 #if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
     // A console-initiated ACL close should release the player slot. The HID
     // callback can arrive before GAP; cancel the grace page in either order.
     if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
         (reason == FLOSS_HCI_ERR_REMOTE_USER_TERMINATED ||
-         reason == FLOSS_HCI_ERR_REMOTE_POWER_OFF))
+         reason == FLOSS_HCI_ERR_REMOTE_POWER_OFF ||
+         (reason == FLOSS_HCI_ERR_LOCAL_HOST_TERMINATED && peer_channel_closed)))
     {
         _bt_hal_switch_resume_stop();
         _bt_hal_shutdown();
@@ -2004,11 +2019,24 @@ static void _bt_hal_on_control(uint8_t op)
 }
 #endif
 
-#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+#if (defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
 static void _bt_hal_on_channel_close(bool control, bool local_teardown, uint16_t handle)
 {
+#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
     GRIP_TRACE(GCU_GRIP_TRACE_HID_CHANNEL_CLOSE,
                (control ? 1u : 0u) | (local_teardown ? 2u : 0u), handle);
+#endif
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+    if (!local_teardown && _connected &&
+        core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
+        handle != BT_HAL_NO_HANDLE && handle == _wii_acl_handle)
+        _grip_peer_channel_handle = handle;
+#else
+    (void)control;
+    (void)local_teardown;
+    (void)handle;
+#endif
 }
 #endif
 
@@ -2017,7 +2045,8 @@ static const floss_hid_callbacks_t _bt_hal_hid_callbacks = {
     .on_disconnected = _bt_hal_on_disconnected,
     .on_output_report = _bt_hal_on_output_report,
     .on_connect_failed = _bt_hal_on_connect_failed,
-#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+#if (defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
     .on_channel_close = _bt_hal_on_channel_close,
 #endif
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
@@ -2998,6 +3027,13 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
     case FLOSS_GAP_EVT_DISCONNECTED:
     {
         GRIP_TRACE(GCU_GRIP_TRACE_GAP_DISCONNECT, evt->status, evt->handle);
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+        const bool peer_channel_closed =
+            _grip_peer_channel_handle != BT_HAL_NO_HANDLE &&
+            _grip_peer_channel_handle == evt->handle;
+        if (peer_channel_closed)
+            _grip_peer_channel_handle = BT_HAL_NO_HANDLE;
+#endif
         bool gameplay_acl = evt->handle == _wii_acl_handle;
         if (evt->handle == _wii_acl_handle)
             _wii_acl_handle = BT_HAL_NO_HANDLE;
@@ -3025,7 +3061,8 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
         // ACL went away. Stop it before its first page if the host ended it.
         if (gameplay_acl && core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
             (evt->status == FLOSS_HCI_ERR_REMOTE_USER_TERMINATED ||
-             evt->status == FLOSS_HCI_ERR_REMOTE_POWER_OFF))
+             evt->status == FLOSS_HCI_ERR_REMOTE_POWER_OFF ||
+             (evt->status == FLOSS_HCI_ERR_LOCAL_HOST_TERMINATED && peer_channel_closed)))
         {
             _bt_hal_switch_resume_stop();
             _bt_hal_shutdown();
@@ -3234,6 +3271,9 @@ static bool _bt_hal_stack_start(const uint8_t *mac)
     _cfg_app_alone = false;
     _send_pending = false;
     _wii_acl_handle = BT_HAL_NO_HANDLE;
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+    _grip_peer_channel_handle = BT_HAL_NO_HANDLE;
+#endif
     _wii_teardown_handle = BT_HAL_NO_HANDLE;
     _wii_page_pending = false;
     _wii_stale_link = false;
