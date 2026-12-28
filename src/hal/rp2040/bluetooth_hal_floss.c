@@ -3583,6 +3583,11 @@ static void _bt_hal_task(uint64_t timestamp)
         _diag_poll_txn_max = (uint8_t)(poll_txn > 255u ? 255u : poll_txn);
 #endif
 
+#if defined(HOJA_GCU_R4K_GRIP_VISUAL) && HOJA_GCU_R4K_GRIP_VISUAL
+    // Diagnostic only: report a settled link event while the controller
+    // remains powered. Never delay manual or normal battery shutdown.
+    gcu_grip_trace_visual_task(time_us_32());
+#endif
     // A shutdown asked for from a Bluetooth callback or by the app leaving runs here, outside the
     // stack, in every mode
     if (_shutdown_pending)
