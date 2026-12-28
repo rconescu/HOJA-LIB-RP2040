@@ -10,7 +10,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+// The R4K record-pool schema must not shrink when optional features are turned
+// off in a later build: otherwise their newest sectors look free and an
+// unrelated settings save can erase them. Keep all allocated IDs visible.
+#if defined(HOJA_GCU_R4K_RECORD_SCHEMA) && HOJA_GCU_R4K_RECORD_SCHEMA
+#define RECORD_HAL_IDS            11u
+#elif defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
 #define RECORD_HAL_IDS            11u
 #elif defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #define RECORD_HAL_IDS            10u
