@@ -12,16 +12,14 @@ static struct {
     atomic_uint state;
     uint8_t profile;
     face_sequence_s value;
-    const webusb_sink_s *sink;
+    webusb_session_s session;
 } pending;
 
-static void reply(uint8_t op, uint8_t status, uint8_t profile, const webusb_sink_s *sink)
+static void reply(uint8_t op, uint8_t status, uint8_t profile, webusb_session_s session)
 {
-    if (sink != webusb_get_sink())
-        return;
     const uint8_t out[5] = {FACE_SEQUENCE_CONFIG_ID, FACE_SEQUENCE_CONFIG_VERSION,
                             op, status, profile};
-    webusb_send_bulk(out, sizeof(out));
+    (void)webusb_send_bulk_session(session, out, sizeof(out));
 }
 
 static face_sequence_s decode(const uint8_t *data)
@@ -57,44 +55,43 @@ void face_sequence_config_command(const uint8_t *data, uint32_t size)
 {
     const uint8_t op = data && size > 2 ? data[2] : 0xffu;
     const uint8_t profile = data && size > 3 ? data[3] : 0xffu;
-    const webusb_sink_s *sink = webusb_get_sink();
+    const webusb_session_s session = webusb_session_capture();
     if (!data || size < 4 || data[0] != FACE_SEQUENCE_CONFIG_ID ||
         data[1] != FACE_SEQUENCE_CONFIG_VERSION || profile >= FACE_SEQUENCE_PROFILE_COUNT) {
-        reply(op, STATUS_INVALID, profile, sink);
+        reply(op, STATUS_INVALID, profile, session);
         return;
     }
     if (op == FACE_SEQUENCE_CONFIG_READ && size == 4) {
         face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT];
         if (!face_sequence_runtime_get(profiles)) {
-            reply(op, STATUS_STORE_FAILED, profile, sink);
+            reply(op, STATUS_STORE_FAILED, profile, session);
             return;
         }
         uint8_t out[5u + sizeof(face_sequence_s)] = {
             FACE_SEQUENCE_CONFIG_ID, FACE_SEQUENCE_CONFIG_VERSION,
             FACE_SEQUENCE_CONFIG_READ, STATUS_OK, profile};
         encode(&out[5], &profiles[profile]);
-        if (sink == webusb_get_sink())
-            webusb_send_bulk(out, sizeof(out));
+        (void)webusb_send_bulk_session(session, out, sizeof(out));
         return;
     }
     if (op != FACE_SEQUENCE_CONFIG_SET || size != 4u + sizeof(face_sequence_s)) {
-        reply(op, STATUS_INVALID, profile, sink);
+        reply(op, STATUS_INVALID, profile, session);
         return;
     }
     face_sequence_s value = decode(&data[4]);
     if (!face_sequence_valid(&value, profile)) {
-        reply(op, STATUS_INVALID, profile, sink);
+        reply(op, STATUS_INVALID, profile, session);
         return;
     }
     unsigned expected = CONTROL_IDLE;
     if (!atomic_compare_exchange_strong_explicit(&pending.state, &expected, CONTROL_WRITING,
                                                   memory_order_acq_rel, memory_order_acquire)) {
-        reply(op, STATUS_BUSY, profile, sink);
+        reply(op, STATUS_BUSY, profile, session);
         return;
     }
     pending.profile = profile;
     pending.value = value;
-    pending.sink = sink;
+    pending.session = session;
     atomic_store_explicit(&pending.state, CONTROL_QUEUED, memory_order_release);
 }
 
@@ -105,18 +102,24 @@ bool face_sequence_config_task(void)
                                                   memory_order_acq_rel, memory_order_acquire))
         return false;
     const uint8_t profile = pending.profile;
-    const webusb_sink_s *sink = pending.sink;
+    const webusb_session_s session = pending.session;
+    if (!webusb_session_current(session)) {
+        atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
+        return true;
+    }
     face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT];
     uint8_t status = STATUS_OK;
     if (!face_sequence_runtime_get(profiles))
         status = STATUS_STORE_FAILED;
     else {
         profiles[profile] = pending.value;
-        if (!face_sequence_runtime_save(profiles))
+        if (!webusb_session_current(session))
+            status = STATUS_BUSY;
+        else if (!face_sequence_runtime_save(profiles))
             status = STATUS_STORE_FAILED;
     }
     atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
-    reply(FACE_SEQUENCE_CONFIG_SET, status, profile, sink);
+    reply(FACE_SEQUENCE_CONFIG_SET, status, profile, session);
     return true;
 }
 
@@ -127,7 +130,7 @@ void face_sequence_config_fail_pending(void)
                                                   memory_order_acq_rel, memory_order_acquire))
         return;
     const uint8_t profile = pending.profile;
-    const webusb_sink_s *sink = pending.sink;
+    const webusb_session_s session = pending.session;
     atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
-    reply(FACE_SEQUENCE_CONFIG_SET, STATUS_STORE_FAILED, profile, sink);
+    reply(FACE_SEQUENCE_CONFIG_SET, STATUS_STORE_FAILED, profile, session);
 }

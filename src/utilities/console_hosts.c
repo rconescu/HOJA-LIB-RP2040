@@ -482,24 +482,22 @@ static struct {
     uint8_t wake;
     uint8_t expected_mac[6];
     bool guarded;
-    const webusb_sink_s *sink;
+    webusb_session_s session;
 } control;
 
 static void _console_hosts_control_reply(uint8_t op, uint8_t index, uint8_t status,
-                                         const webusb_sink_s *sink)
+                                         webusb_session_s session)
 {
-    if (sink != webusb_get_sink())
-        return; // The request's configuration session has ended.
     const uint8_t reply[5] = {CONSOLE_HOSTS_CONTROL_ID, CONSOLE_HOSTS_CONTROL_VERSION,
                               op, status, index};
-    webusb_send_bulk(reply, sizeof(reply));
+    (void)webusb_send_bulk_session(session, reply, sizeof(reply));
 }
 
 void console_hosts_control_command(const uint8_t *data, uint32_t size)
 {
     uint8_t op = size > 2 && data ? data[2] : 0xFFu;
     uint8_t index = size > 3 && data ? data[3] : CONSOLE_HOSTS_AUTO;
-    const webusb_sink_s *sink = webusb_get_sink();
+    const webusb_session_s session = webusb_session_capture();
     if (!data || size < 4 || data[0] != CONSOLE_HOSTS_CONTROL_ID ||
         data[1] != CONSOLE_HOSTS_CONTROL_VERSION ||
         !((op == CONSOLE_HOSTS_CONTROL_SELECT &&
@@ -514,14 +512,14 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
           (op == CONSOLE_HOSTS_CONTROL_PRIORITY && size == 11 &&
            data[4] < CONSOLE_HOSTS_MAX)))
     {
-        _console_hosts_control_reply(op, index, 1, sink);
+        _console_hosts_control_reply(op, index, 1, session);
         return;
     }
     unsigned expected = CONTROL_IDLE;
     if (!atomic_compare_exchange_strong_explicit(&control.state, &expected, CONTROL_WRITING,
                                                   memory_order_acq_rel, memory_order_acquire))
     {
-        _console_hosts_control_reply(op, index, 2, sink);
+        _console_hosts_control_reply(op, index, 2, session);
         return;
     }
     control.op = op;
@@ -540,7 +538,7 @@ void console_hosts_control_command(const uint8_t *data, uint32_t size)
                                    op == CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM ? 4u : 5u;
         memcpy(control.expected_mac, data + mac_offset, sizeof(control.expected_mac));
     }
-    control.sink = sink;
+    control.session = session;
     atomic_store_explicit(&control.state, CONTROL_QUEUED, memory_order_release);
 }
 
@@ -558,7 +556,12 @@ void console_hosts_control_task(void)
     uint8_t expected_mac[6];
     if (guarded)
         memcpy(expected_mac, control.expected_mac, sizeof(expected_mac));
-    const webusb_sink_s *sink = control.sink;
+    const webusb_session_s session = control.session;
+    if (!webusb_session_current(session))
+    {
+        atomic_store_explicit(&control.state, CONTROL_IDLE, memory_order_release);
+        return;
+    }
 
     console_hosts_s db;
     uint8_t status = 0;
@@ -606,10 +609,12 @@ void console_hosts_control_task(void)
         db.hosts[index].confirmation = CONSOLE_CONFIRM_NONE;
     }
 
+    if (!status && !webusb_session_current(session))
+        status = 2;
     if (!status && !console_hosts_save(&db))
         status = 3;
     atomic_store_explicit(&control.state, CONTROL_IDLE, memory_order_release);
-    _console_hosts_control_reply(op, index, status, sink);
+    _console_hosts_control_reply(op, index, status, session);
 }
 
 void console_hosts_control_fail_pending(void)
@@ -620,8 +625,8 @@ void console_hosts_control_fail_pending(void)
         return;
     const uint8_t op = control.op;
     const uint8_t index = control.index;
-    const webusb_sink_s *sink = control.sink;
+    const webusb_session_s session = control.session;
     atomic_store_explicit(&control.state, CONTROL_IDLE, memory_order_release);
-    _console_hosts_control_reply(op, index, 3, sink);
+    _console_hosts_control_reply(op, index, 3, session);
 }
 #endif
