@@ -961,6 +961,9 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
     if (!data || size != 4 || data[0] != PROFILES_SNAPSHOT_ID || data[1] != 1u ||
         data[2] >= PROFILES_COUNT)
         return;
+    const webusb_session_s session = webusb_session_capture();
+    if (!webusb_session_current(session))
+        return;
 
     const uint8_t index = data[2];
     const uint8_t part = data[3];
@@ -974,7 +977,7 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
     uint8_t out[64] = {PROFILES_SNAPSHOT_ID, 1u, index, part, valid ? 0u : 1u};
     if (!valid)
     {
-        webusb_send_bulk(out, 11u);
+        (void)webusb_send_bulk_session(session, out, 11u);
         return;
     }
 
@@ -986,7 +989,7 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
         out[8] = (uint8_t)(checksum >> 8);
         out[9] = (uint8_t)(checksum >> 16);
         out[10] = (uint8_t)(checksum >> 24);
-        webusb_send_bulk(out, 11u);
+        (void)webusb_send_bulk_session(session, out, 11u);
         return;
     }
 
@@ -994,7 +997,7 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
     if (offset >= len)
     {
         out[4] = 2u; // Invalid part, with no payload.
-        webusb_send_bulk(out, 11u);
+        (void)webusb_send_bulk_session(session, out, 11u);
         return;
     }
     const uint8_t count = (uint8_t)((len - offset < 32u) ? len - offset : 32u);
@@ -1004,7 +1007,7 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
     out[8] = (uint8_t)(checksum >> 16);
     out[9] = (uint8_t)(checksum >> 24);
     memcpy(&out[10], &profile[offset], count);
-    webusb_send_bulk(out, (uint16_t)(10u + count));
+    (void)webusb_send_bulk_session(session, out, (uint16_t)(10u + count));
 }
 #endif
 

@@ -114,6 +114,8 @@ typedef enum
 } haptic_cmd_t;
 
 typedef void (*setting_callback_t)(const uint8_t *data, uint16_t size);
+typedef void (*setting_callback_ctx_t)(const uint8_t *data, uint16_t size,
+                                       void *context);
 typedef void (*command_confirm_t)(cfg_block_t, uint8_t, uint8_t*, uint32_t);
 typedef void (*webreport_cmd_confirm_t)(
     uint8_t block, uint8_t command, bool success, 

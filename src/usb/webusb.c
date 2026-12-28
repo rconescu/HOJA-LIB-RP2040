@@ -509,7 +509,14 @@ void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success,
 // The app keeps the blocks it read before and reads again only those whose CRC32 changed. Two
 // packets: [id][0 config blocks][count][CRC32 LE...] and [id][1 static blocks][count][CRC32 LE...],
 // each block's CRC over exactly the bytes a read of it sends (static blocks refreshed first).
-static void _webusb_send_fingerprints(void)
+static void _webusb_send_read_chunk(const uint8_t *data, uint16_t size,
+                                    void *context)
+{
+    const webusb_session_s source = *(const webusb_session_s *)context;
+    (void)webusb_send_bulk_session(source, data, size);
+}
+
+static void _webusb_send_fingerprints(webusb_session_s source)
 {
     uint8_t out[64];
     for (uint8_t kind = 0; kind < 2; kind++)
@@ -528,7 +535,10 @@ static void _webusb_send_fingerprints(void)
             uint32_t crc = known ? crc32_compute(bytes, len) : 0;
             memcpy(&out[3u + 4u * i], &crc, 4);
         }
-        webusb_send_bulk(out, sizeof(out));
+        // Both halves belong to one request. If the first was refused after
+        // a transport handoff, the second is not useful to the new owner.
+        if (!webusb_send_bulk_session(source, out, sizeof(out)))
+            return;
     }
 }
 
@@ -553,7 +563,8 @@ bool webusb_command_handler_session(webusb_session_s source,
     {
         case WEBUSB_ID_READ_CONFIG_BLOCK:
             if (size >= 2)
-                settings_return_config_block(data[1], webusb_send_bulk);
+                settings_return_config_block_ctx(data[1], _webusb_send_read_chunk,
+                                                 &source);
         break;
 
         case WEBUSB_ID_WRITE_CONFIG_BLOCK:
@@ -563,7 +574,8 @@ bool webusb_command_handler_session(webusb_session_s source,
 
         case WEBUSB_ID_READ_STATIC_BLOCK:
             if (size >= 2)
-                static_config_read_block(data[1], webusb_send_bulk);
+                static_config_read_block_ctx(data[1], _webusb_send_read_chunk,
+                                             &source);
         break;
 
         case WEBUSB_ID_CONFIG_COMMAND:
@@ -572,7 +584,7 @@ bool webusb_command_handler_session(webusb_session_s source,
         break;
 
         case WEBUSB_ID_BLOCK_FINGERPRINTS:
-            _webusb_send_fingerprints();
+            _webusb_send_fingerprints(source);
         break;
 
         case WEBUSB_ID_PROFILE:
@@ -624,10 +636,10 @@ bool webusb_command_handler_session(webusb_session_s source,
                     out[1] = CONSOLE_HOSTS_CONFIG_VERSION;
                     out[5] = CONSOLE_HOSTS_CONFIG_CAPTURE_STATUS;
                     out[6] = (uint8_t)profiles_switch_pair_capture_status();
-                    webusb_send_bulk(out, sizeof(out));
+                    (void)webusb_send_bulk_session(source, out, sizeof(out));
                 }
                 else if (console_hosts_config_reply(data[2], out))
-                    webusb_send_bulk(out, sizeof(out));
+                    (void)webusb_send_bulk_session(source, out, sizeof(out));
             }
         break;
 #endif
@@ -671,7 +683,7 @@ bool webusb_command_handler_session(webusb_session_s source,
             // [id][length][text]
             uint8_t out[64] = {WEBUSB_ID_BENCH_LOG};
             out[1] = (uint8_t)bench_log_read(&out[2], sizeof(out) - 2);
-            webusb_send_bulk(out, sizeof(out));
+            (void)webusb_send_bulk_session(source, out, sizeof(out));
         }
         break;
 #endif
@@ -716,9 +728,12 @@ void webusb_version_read(uint8_t type)
 // Read out all configuration blocks
 void webusb_settings_read()
 {
+    webusb_session_s source = webusb_session_capture();
     // Read all config blocks
     for(int i = 0; i < CFG_BLOCK_MAX; i++)
     {
-        settings_return_config_block(i, webusb_send_bulk);
+        if (!webusb_session_current(source))
+            return;
+        settings_return_config_block_ctx(i, _webusb_send_read_chunk, &source);
     }
 }

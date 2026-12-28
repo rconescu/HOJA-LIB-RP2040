@@ -449,19 +449,19 @@ void settings_write_config_block(cfg_block_t block, const uint8_t *data, uint32_
         anm_authentic_refresh();
 }
 
-uint8_t _sdata[64] = {0};
-void _serialize_block(cfg_block_t block, uint8_t *data , uint32_t size, setting_callback_t cb)
+static void _serialize_block(cfg_block_t block, uint8_t *data, uint32_t size,
+                             setting_callback_ctx_t cb, void *context)
 {
-    memset(_sdata, 0, 64);
-    _sdata[0] = WEBUSB_ID_READ_CONFIG_BLOCK;
-    _sdata[BLOCK_TYPE_IDX] = (uint8_t) block;
+    uint8_t packet[64] = {0};
+    packet[0] = WEBUSB_ID_READ_CONFIG_BLOCK;
+    packet[BLOCK_TYPE_IDX] = (uint8_t) block;
 
     if(size <= BLOCK_CHUNK_MAX)
     {
-        _sdata[BLOCK_CHUNK_SIZE_IDX] = (uint8_t) size;
-        _sdata[BLOCK_CHUNK_PART_IDX] = 0;
-        memcpy(&(_sdata[BLOCK_CHUNK_BEGIN_IDX]), data, size);
-        cb(_sdata, size+BLOCK_CHUNK_HEADER_SIZE);
+        packet[BLOCK_CHUNK_SIZE_IDX] = (uint8_t) size;
+        packet[BLOCK_CHUNK_PART_IDX] = 0;
+        memcpy(&(packet[BLOCK_CHUNK_BEGIN_IDX]), data, size);
+        cb(packet, size+BLOCK_CHUNK_HEADER_SIZE, context);
     }
     else 
     {
@@ -470,10 +470,10 @@ void _serialize_block(cfg_block_t block, uint8_t *data , uint32_t size, setting_
         while(remaining>0 && idx<200)
         {
             uint32_t loop_size = remaining <= BLOCK_CHUNK_MAX ? remaining : BLOCK_CHUNK_MAX;
-            _sdata[BLOCK_CHUNK_SIZE_IDX] = loop_size;
-            _sdata[BLOCK_CHUNK_PART_IDX] = idx;
-            memcpy(&(_sdata[BLOCK_CHUNK_BEGIN_IDX]), &(data[idx*BLOCK_CHUNK_MAX]), loop_size);
-            cb(_sdata, loop_size+BLOCK_CHUNK_HEADER_SIZE);
+            packet[BLOCK_CHUNK_SIZE_IDX] = loop_size;
+            packet[BLOCK_CHUNK_PART_IDX] = idx;
+            memcpy(&(packet[BLOCK_CHUNK_BEGIN_IDX]), &(data[idx*BLOCK_CHUNK_MAX]), loop_size);
+            cb(packet, loop_size+BLOCK_CHUNK_HEADER_SIZE, context);
             
             remaining -= loop_size;
             idx += 1;
@@ -481,9 +481,16 @@ void _serialize_block(cfg_block_t block, uint8_t *data , uint32_t size, setting_
     }
 
     // Here we send the chunk completion byte
-    _sdata[BLOCK_CHUNK_SIZE_IDX] = 0;
-    _sdata[BLOCK_CHUNK_PART_IDX] = 0xFF;
-    cb(_sdata, BLOCK_CHUNK_HEADER_SIZE);
+    packet[BLOCK_CHUNK_SIZE_IDX] = 0;
+    packet[BLOCK_CHUNK_PART_IDX] = 0xFF;
+    cb(packet, BLOCK_CHUNK_HEADER_SIZE, context);
+}
+
+static void _legacy_block_callback(const uint8_t *data, uint16_t size,
+                                   void *context)
+{
+    setting_callback_t cb = *(setting_callback_t *)context;
+    cb(data, size);
 }
 
 bool settings_config_block_bytes(cfg_block_t block, uint8_t **data, uint32_t *size)
@@ -534,8 +541,14 @@ bool settings_config_block_bytes(cfg_block_t block, uint8_t **data, uint32_t *si
 
 void settings_return_config_block(cfg_block_t block, setting_callback_t cb)
 {
+    settings_return_config_block_ctx(block, _legacy_block_callback, &cb);
+}
+
+void settings_return_config_block_ctx(cfg_block_t block, setting_callback_ctx_t cb,
+                                      void *context)
+{
     uint8_t *data;
     uint32_t size;
     if (settings_config_block_bytes(block, &data, &size))
-        _serialize_block(block, data, size, cb);
+        _serialize_block(block, data, size, cb, context);
 }

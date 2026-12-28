@@ -486,19 +486,20 @@ void static_config_init()
     _battery_static_refresh();
 }
 
-uint8_t _serdata[64] = {0};
-void _serialize_static_block(static_block_t block, uint8_t *data , uint32_t size, setting_callback_t cb)
+static void _serialize_static_block(static_block_t block, uint8_t *data,
+                                    uint32_t size, setting_callback_ctx_t cb,
+                                    void *context)
 {
-    memset(_serdata, 0, 64);
-    _serdata[0] = WEBUSB_ID_READ_STATIC_BLOCK;
-    _serdata[BLOCK_TYPE_IDX] = (uint8_t) block;
+    uint8_t packet[64] = {0};
+    packet[0] = WEBUSB_ID_READ_STATIC_BLOCK;
+    packet[BLOCK_TYPE_IDX] = (uint8_t) block;
 
     if(size <= BLOCK_CHUNK_MAX)
     {
-        _serdata[BLOCK_CHUNK_SIZE_IDX] = (uint8_t) size;
-        _serdata[BLOCK_CHUNK_PART_IDX] = 0;
-        memcpy(&(_serdata[BLOCK_CHUNK_BEGIN_IDX]), data, size);
-        cb(_serdata, size+BLOCK_CHUNK_HEADER_SIZE);
+        packet[BLOCK_CHUNK_SIZE_IDX] = (uint8_t) size;
+        packet[BLOCK_CHUNK_PART_IDX] = 0;
+        memcpy(&(packet[BLOCK_CHUNK_BEGIN_IDX]), data, size);
+        cb(packet, size+BLOCK_CHUNK_HEADER_SIZE, context);
     }
     else 
     {
@@ -507,10 +508,10 @@ void _serialize_static_block(static_block_t block, uint8_t *data , uint32_t size
         while(remaining>0 && idx<200)
         {
             uint32_t loop_size = remaining <= BLOCK_CHUNK_MAX ? remaining : BLOCK_CHUNK_MAX;
-            _serdata[BLOCK_CHUNK_SIZE_IDX] = loop_size;
-            _serdata[BLOCK_CHUNK_PART_IDX] = idx;
-            memcpy(&(_serdata[BLOCK_CHUNK_BEGIN_IDX]), &(data[idx*BLOCK_CHUNK_MAX]), loop_size);
-            cb(_serdata, loop_size+BLOCK_CHUNK_HEADER_SIZE);
+            packet[BLOCK_CHUNK_SIZE_IDX] = loop_size;
+            packet[BLOCK_CHUNK_PART_IDX] = idx;
+            memcpy(&(packet[BLOCK_CHUNK_BEGIN_IDX]), &(data[idx*BLOCK_CHUNK_MAX]), loop_size);
+            cb(packet, loop_size+BLOCK_CHUNK_HEADER_SIZE, context);
             
             remaining -= loop_size;
             idx += 1;
@@ -518,9 +519,16 @@ void _serialize_static_block(static_block_t block, uint8_t *data , uint32_t size
     }
 
     // Here we send the chunk completion byte
-    _serdata[BLOCK_CHUNK_SIZE_IDX] = 0;
-    _serdata[BLOCK_CHUNK_PART_IDX] = 0xFF;
-    cb(_serdata, BLOCK_CHUNK_HEADER_SIZE);
+    packet[BLOCK_CHUNK_SIZE_IDX] = 0;
+    packet[BLOCK_CHUNK_PART_IDX] = 0xFF;
+    cb(packet, BLOCK_CHUNK_HEADER_SIZE, context);
+}
+
+static void _legacy_static_callback(const uint8_t *data, uint16_t size,
+                                    void *context)
+{
+    setting_callback_t cb = *(setting_callback_t *)context;
+    cb(data, size);
 }
 
 void static_config_read_all_blocks(setting_callback_t cb)
@@ -607,8 +615,14 @@ bool static_config_block_bytes(static_block_t block, uint8_t **data, uint32_t *s
 
 void static_config_read_block(static_block_t block, setting_callback_t cb)
 {
+    static_config_read_block_ctx(block, _legacy_static_callback, &cb);
+}
+
+void static_config_read_block_ctx(static_block_t block, setting_callback_ctx_t cb,
+                                  void *context)
+{
     uint8_t *data;
     uint32_t size;
     if (static_config_block_bytes(block, &data, &size))
-        _serialize_static_block(block, data, size, cb);
+        _serialize_static_block(block, data, size, cb, context);
 }
