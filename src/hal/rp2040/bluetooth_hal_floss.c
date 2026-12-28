@@ -2004,11 +2004,22 @@ static void _bt_hal_on_control(uint8_t op)
 }
 #endif
 
+#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+static void _bt_hal_on_channel_close(bool control, bool local_teardown, uint16_t handle)
+{
+    GRIP_TRACE(GCU_GRIP_TRACE_HID_CHANNEL_CLOSE,
+               (control ? 1u : 0u) | (local_teardown ? 2u : 0u), handle);
+}
+#endif
+
 static const floss_hid_callbacks_t _bt_hal_hid_callbacks = {
     .on_connected = _bt_hal_on_connected,
     .on_disconnected = _bt_hal_on_disconnected,
     .on_output_report = _bt_hal_on_output_report,
     .on_connect_failed = _bt_hal_on_connect_failed,
+#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+    .on_channel_close = _bt_hal_on_channel_close,
+#endif
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
     (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     .on_control = _bt_hal_on_control,
