@@ -2020,9 +2020,27 @@ static void _bt_hal_switch_suspend_tick(floss_timer_t *timer, void *arg)
     }
 }
 
+#endif
+
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
 static void _bt_hal_on_control(uint8_t op)
 {
     GRIP_TRACE(GCU_GRIP_TRACE_HID_CONTROL, op, _wii_acl_handle);
+#if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
+    if (op == FLOSS_HID_CTRL_VIRTUAL_CABLE_UNPLUG && _connected &&
+        core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+    {
+        // FLOSS receives this explicit host removal before it tears down the
+        // HID link locally. Do not page the same host back into player one.
+        _bt_hal_switch_resume_stop();
+        _bt_hal_shutdown();
+        return;
+    }
+#endif
+#if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
     if (op == FLOSS_HID_CTRL_EXIT_SUSPEND)
     {
         _switch_suspend_pending = false;
@@ -2039,6 +2057,9 @@ static void _bt_hal_on_control(uint8_t op)
         _switch_suspend_pending = true;
         floss_timer_start(&_switch_suspend_timer, 500000u);
     }
+#else
+    (void)op;
+#endif
 }
 #endif
 
@@ -2073,7 +2094,8 @@ static const floss_hid_callbacks_t _bt_hal_hid_callbacks = {
     .on_channel_close = _bt_hal_on_channel_close,
 #endif
 #if (defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE) || \
-    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE)
+    (defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE) || \
+    (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
     .on_control = _bt_hal_on_control,
 #endif
 };
