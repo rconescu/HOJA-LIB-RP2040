@@ -18,6 +18,7 @@
 
 volatile uint32_t _haptic_test_remaining = 0;
 webreport_cmd_confirm_t _test_cb = NULL;
+static webusb_session_s _test_reply_session;
 
 void haptic_config_cmd(haptic_cmd_t cmd, webreport_cmd_confirm_t cb)
 {
@@ -29,6 +30,8 @@ void haptic_config_cmd(haptic_cmd_t cmd, webreport_cmd_confirm_t cb)
         case HAPTIC_CMD_TEST_STRENGTH:
         _haptic_test_remaining = (1000000) / 8000;
         _test_cb = cb;
+        if (cb == webusb_command_confirm_cb)
+            _test_reply_session = webusb_session_capture();
         break;
     }
 }
@@ -113,8 +116,13 @@ void haptics_task(uint64_t timestamp)
                 #if defined(HOJA_HAPTICS_SET_STD)
                 HOJA_HAPTICS_SET_STD(0, false);
                 #endif
-                if(_test_cb)
-                    _test_cb(CFG_BLOCK_HAPTIC, HAPTIC_CMD_TEST_STRENGTH, true, NULL, 0);
+                webreport_cmd_confirm_t done = _test_cb;
+                _test_cb = NULL;
+                if (done == webusb_command_confirm_cb)
+                    webusb_command_confirm_cb_session(_test_reply_session, CFG_BLOCK_HAPTIC,
+                                                      HAPTIC_CMD_TEST_STRENGTH, true, NULL, 0);
+                else if (done)
+                    done(CFG_BLOCK_HAPTIC, HAPTIC_CMD_TEST_STRENGTH, true, NULL, 0);
             }
         }
     }

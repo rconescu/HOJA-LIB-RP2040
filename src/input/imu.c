@@ -783,6 +783,7 @@ void imu_quaternion_history_access_safe(ns_motion_history_s *out)
 
 // Function we call when our IMU calibration is completed
 webreport_cmd_confirm_t _calibrate_done_cb = NULL;
+static webusb_session_s _calibrate_reply_session;
 uint8_t _command = 0;
 
 // A failed read must not count as a stationary sample. Bound consecutive failures
@@ -805,7 +806,13 @@ static void _imu_calibrate_stop(bool success)
   _calibrate_done_cb = NULL;
   _command = 0;
   if (done != NULL)
-    done(CFG_BLOCK_IMU, IMU_CMD_CALIBRATE_START, success, NULL, 0);
+  {
+    if (done == webusb_command_confirm_cb)
+      webusb_command_confirm_cb_session(_calibrate_reply_session, CFG_BLOCK_IMU,
+                                        IMU_CMD_CALIBRATE_START, success, NULL, 0);
+    else
+      done(CFG_BLOCK_IMU, IMU_CMD_CALIBRATE_START, success, NULL, 0);
+  }
 }
 
 static void _imu_calibrate_function(uint64_t timestamp)
@@ -885,6 +892,8 @@ void imu_config_cmd(imu_cmd_t cmd, webreport_cmd_confirm_t cb)
   case IMU_CMD_CALIBRATE_START:
     _command = cmd;
     _calibrate_done_cb = cb;
+    if (cb == webusb_command_confirm_cb)
+      _calibrate_reply_session = webusb_session_capture();
     _imu_calibrate_start();
     // We don't send a callback until the calibration is done.
     break;
