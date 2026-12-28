@@ -28,6 +28,7 @@
 #include "secure_ble/secure_channel.h"
 #include "secure_ble/hci_nonce.h"
 #define BLE_SECURE_STATUS_LEN (GCU_SECURE_FRAME_HEADER + 3u)
+#define BLE_SECURE_IDENTITY_LEN (GCU_SECURE_FRAME_HEADER + 6u)
 #define BLE_SECURE_CONFIG_CHUNK_LEN 32u
 #define BLE_SECURE_CONFIG_REPLY_HEADER (GCU_SECURE_FRAME_HEADER + 10u)
 #endif
@@ -1195,6 +1196,18 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
                 _secure_reply[16] = gauge.connected && gauge.percent <= 100u ?
                                     gauge.percent : 0xFFu;
                 _secure_reply_len = BLE_SECURE_STATUS_LEN;
+            }
+            else if (data[1] == GCU_SECURE_OP_IDENTITY)
+            {
+                // Both values are already held in memory. Do not probe or
+                // reset the radio from an ATT callback.
+                uint32_t rp = FIRMWARE_VERSION_TIMESTAMP;
+                uint16_t esp = transport_bt_static_external_version();
+                for (unsigned i = 0; i < 4; ++i)
+                    _secure_reply[14u + i] = (uint8_t)(rp >> (i * 8u));
+                _secure_reply[18] = (uint8_t)esp;
+                _secure_reply[19] = (uint8_t)(esp >> 8u);
+                _secure_reply_len = BLE_SECURE_IDENTITY_LEN;
             }
             else if (data[1] == GCU_SECURE_OP_CONFIG_CHUNK)
             {

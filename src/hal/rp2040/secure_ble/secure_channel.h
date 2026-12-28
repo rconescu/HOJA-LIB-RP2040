@@ -23,6 +23,7 @@ typedef enum {
     GCU_SECURE_OP_ACK = 3,
     GCU_SECURE_OP_STATUS = 4,
     GCU_SECURE_OP_CONFIG_CHUNK = 5,
+    GCU_SECURE_OP_IDENTITY = 6,
 } gcu_secure_op_t;
 
 typedef enum {
