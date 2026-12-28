@@ -22,6 +22,7 @@ typedef enum {
     GCU_SECURE_OP_WEBUSB = 2,
     GCU_SECURE_OP_ACK = 3,
     GCU_SECURE_OP_STATUS = 4,
+    GCU_SECURE_OP_CONFIG_CHUNK = 5,
 } gcu_secure_op_t;
 
 typedef enum {

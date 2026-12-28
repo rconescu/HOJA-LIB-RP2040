@@ -19,6 +19,7 @@
 #include "usb/webusb.h"
 #include "devices/battery.h"
 #include "devices/fuelgauge.h"
+#include "utilities/crc32.h"
 #include "utilities/static_config.h"
 #include "utilities/settings.h"
 #include "hoja.h"
@@ -27,6 +28,8 @@
 #include "secure_ble/secure_channel.h"
 #include "secure_ble/hci_nonce.h"
 #define BLE_SECURE_STATUS_LEN (GCU_SECURE_FRAME_HEADER + 3u)
+#define BLE_SECURE_CONFIG_CHUNK_LEN 32u
+#define BLE_SECURE_CONFIG_REPLY_HEADER (GCU_SECURE_FRAME_HEADER + 10u)
 #endif
 
 // Plus + Minus opens the beacon for this long: time to open the app, pick the gamepad in the
@@ -1063,6 +1066,45 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
                 _secure_reply[16] = gauge.connected && gauge.percent <= 100u ?
                                     gauge.percent : 0xFFu;
                 _secure_reply_len = BLE_SECURE_STATUS_LEN;
+            }
+            else if (data[1] == GCU_SECURE_OP_CONFIG_CHUNK)
+            {
+                uint8_t block = data[GCU_SECURE_FRAME_HEADER];
+                uint8_t part = data[GCU_SECURE_FRAME_HEADER + 1u];
+                uint8_t *bytes = NULL;
+                uint32_t size = 0;
+                bool valid = block < CFG_BLOCK_MAX &&
+                    settings_config_block_bytes((cfg_block_t)block, &bytes, &size) &&
+                    bytes && size > 0 && size <= 4096u;
+                uint8_t status = valid ? 0u : 1u;
+                uint8_t count = 0;
+                uint32_t crc = 0;
+                if (valid)
+                {
+                    uint32_t first = (uint32_t)part * BLE_SECURE_CONFIG_CHUNK_LEN;
+                    uint32_t end_part = (size + BLE_SECURE_CONFIG_CHUNK_LEN - 1u) /
+                                        BLE_SECURE_CONFIG_CHUNK_LEN;
+                    if (part > end_part)
+                        status = 2u;
+                    else if (first < size)
+                    {
+                        uint32_t remaining = size - first;
+                        count = (uint8_t)(remaining < BLE_SECURE_CONFIG_CHUNK_LEN ?
+                                          remaining : BLE_SECURE_CONFIG_CHUNK_LEN);
+                        memcpy(&_secure_reply[BLE_SECURE_CONFIG_REPLY_HEADER],
+                               bytes + first, count);
+                    }
+                    crc = crc32_compute(bytes, size);
+                }
+                _secure_reply[14] = block;
+                _secure_reply[15] = part;
+                _secure_reply[16] = status;
+                _secure_reply[17] = (uint8_t)size;
+                _secure_reply[18] = (uint8_t)(size >> 8);
+                for (unsigned i = 0; i < 4; ++i)
+                    _secure_reply[19 + i] = (uint8_t)(crc >> (8u * i));
+                _secure_reply[23] = count;
+                _secure_reply_len = (uint8_t)(BLE_SECURE_CONFIG_REPLY_HEADER + count);
             }
             _secure_reply_sequence = _secure_frame_sequence(data);
             _secure_reply_pending = true;
