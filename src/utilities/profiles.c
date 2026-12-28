@@ -84,6 +84,7 @@ typedef struct
 {
     bool waiting;                    // Not answered yet
     bool automatic;                  // Connection-owned switch: never answer an app
+    webusb_session_s session;         // Delayed app reply belongs to this link only
     uint32_t host_epoch;             // Reject a link that ended before apply
     profiles_op_t op;
     uint8_t profile;
@@ -307,7 +308,8 @@ static profiles_step_t _profiles_write_next(void)
 
 // --- The app's requests ---
 
-static void _profiles_reply(profiles_op_t op, uint8_t profile, bool done)
+static void _profiles_reply(profiles_op_t op, uint8_t profile, bool done,
+                            webusb_session_s session)
 {
     uint8_t reply[PROFILES_REPLY_HEADER_LEN + PROFILES_NAME_LEN] = {0};
     reply[0] = WEBUSB_ID_PROFILE;
@@ -318,7 +320,7 @@ static void _profiles_reply(profiles_op_t op, uint8_t profile, bool done)
     reply[5] = profile;
     if (_profiles_ready && (profile < PROFILES_COUNT))
         memcpy(&reply[PROFILES_REPLY_HEADER_LEN], _profiles_names[profile], PROFILES_NAME_LEN);
-    webusb_send_bulk(reply, sizeof(reply));
+    (void)webusb_send_bulk_session(session, reply, sizeof(reply));
 }
 
 static void _profiles_answer(bool done)
@@ -327,7 +329,7 @@ static void _profiles_answer(bool done)
     if (!r->waiting && !r->automatic)
         return;
     if (r->waiting)
-        _profiles_reply(r->op, r->profile, done);
+        _profiles_reply(r->op, r->profile, done, r->session);
     memset(r, 0, sizeof(*r));
 }
 
@@ -929,6 +931,9 @@ void profiles_task(uint64_t now_us)
 
 void profiles_webusb(const uint8_t *data, uint32_t size)
 {
+    const webusb_session_s session = webusb_session_capture();
+    if (!webusb_session_current(session))
+        return;
     const profiles_op_t op = (size > 1) ? (profiles_op_t)data[1] : PROFILES_OP_INFO;
     const uint8_t profile = (size > 2) ? data[2] : 0;
     bool done = false;
@@ -939,9 +944,12 @@ void profiles_webusb(const uint8_t *data, uint32_t size)
             done = true;
         else if (!_profiles_request.waiting && !_profiles_request.automatic &&
                  _profiles_request_set(op, profile, data, size))
+        {
+            _profiles_request.session = session;
             return; // Answered from the task once stored
+        }
     }
-    _profiles_reply(op, profile, done);
+    _profiles_reply(op, profile, done, session);
 }
 
 #if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
