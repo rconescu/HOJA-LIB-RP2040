@@ -288,8 +288,29 @@ static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
     {
 #if defined(HOJA_GCU_R4K_HOST_CONFIG) && HOJA_GCU_R4K_HOST_CONFIG
     // Host metadata only. The existing B1 handler has no write operation;
-    // keep B2 host selection/classification outside this secure subset.
+    // ordinary HHL writes never enter this separate service.
     case 0xB1u: return size == 3u && packet[1] == 1u;
+#endif
+#if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL && \
+    defined(HOJA_GCU_R4K_HOST_CONFIG) && HOJA_GCU_R4K_HOST_CONFIG
+    case 0xB2u:
+        // The old USB command also accepts unguarded experimental edits.
+        // This authenticated route requires the saved host address for every
+        // slot edit; only selecting automatic mode has no slot to guard.
+        if (size < 4u || packet[1] != 1u)
+            return false;
+        switch (packet[2])
+        {
+        case 1u: return (packet[3] == 0xffu && size == 4u) ||
+                        (packet[3] < 4u && size == 10u);
+        case 2u: return packet[3] < 4u && size == 12u &&
+                        (packet[4] == 1u || packet[4] == 2u) &&
+                        (packet[5] == 0u || packet[5] == packet[4]);
+        case 3u: return packet[3] < 4u && size == 11u && packet[4] < 4u;
+        case 4u: return packet[3] < 4u && size == 10u;
+        case 5u: return packet[3] < 4u && size == 11u && packet[4] < 4u;
+        default: return false;
+        }
 #endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     case 0xB3u: return true;
