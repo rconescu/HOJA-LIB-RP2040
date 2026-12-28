@@ -80,6 +80,17 @@ const webusb_sink_s *webusb_get_sink(void)
     return (_webusb_sink == &_webusb_usb_sink) ? NULL : _webusb_sink;
 }
 
+bool webusb_set_sink_if_current(const webusb_sink_s *expected,
+                                const webusb_sink_s *replacement)
+{
+    // Sink changes originate in the transport task. A delayed disconnect
+    // from an older owner must leave a newer transport's session intact.
+    if (webusb_get_sink() != expected)
+        return false;
+    webusb_set_sink(replacement);
+    return true;
+}
+
 uint8_t _webusb_focused_hover = 0;
 uint8_t _webusb_report_mode = WEBUSB_INPUT_RAW;
 

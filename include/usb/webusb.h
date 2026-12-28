@@ -36,6 +36,10 @@ typedef struct
 void webusb_set_sink(const webusb_sink_s *sink);
 // The current sink, NULL for USB
 const webusb_sink_s *webusb_get_sink(void);
+// Transport task owners use this when ending a session. A stale owner must
+// not replace a newer session's sink. NULL denotes the USB endpoint.
+bool webusb_set_sink_if_current(const webusb_sink_s *expected,
+                                const webusb_sink_s *replacement);
 
 bool webusb_outputting_check();
 // Nothing reads the app's traffic any more (the dongle says so): the live report stops until the

@@ -444,7 +444,7 @@ static void _ble_cfg_allow(bool allowed)
     }
     else
     {
-        webusb_set_sink(_ble_cfg_prev_sink);
+        webusb_set_sink_if_current(&_ble_cfg_sink, _ble_cfg_prev_sink);
         _ble_cfg_prev_sink = NULL;
     }
 }
