@@ -2566,8 +2566,13 @@ static bool _bt_hal_dongle_sink_send_session(webusb_session_s session,
     }
 }
 
-static bool _bt_hal_dongle_sink_send_input(const uint8_t *data, uint16_t size)
+static bool _bt_hal_dongle_sink_send_input_session(webusb_session_s session,
+                                                    const uint8_t *data, uint16_t size)
 {
+    if (session.sink != &_bt_hal_dongle_webusb_sink ||
+        !webusb_session_current(session) || !_dongle_running ||
+        !_bt_hal_dongle_link_up())
+        return false;
     dongle_api_gamepad_bulk_send(data, size);
     return true;
 }
@@ -2581,7 +2586,7 @@ static bool _bt_hal_dongle_sink_ready(int timeout_ms)
 static const webusb_sink_s _bt_hal_dongle_webusb_sink = {
     .send = _bt_hal_dongle_sink_send,
     .send_session = _bt_hal_dongle_sink_send_session,
-    .send_input = _bt_hal_dongle_sink_send_input,
+    .send_input_session = _bt_hal_dongle_sink_send_input_session,
     .ready = _bt_hal_dongle_sink_ready,
 };
 

@@ -445,15 +445,21 @@ static const floss_gatt_attr_t _ble_cfg_service[] = {
 /***********************************************/
 /********* Sending *****************************/
 
-static floss_err_t _ble_cfg_notify(uint8_t type, const uint8_t *data, uint16_t len)
+static floss_err_t _ble_cfg_notify_conn(uint16_t conn, uint8_t type,
+                                        const uint8_t *data, uint16_t len)
 {
     uint8_t frame[BLE_CFG_FRAME_MAX];
-    if (_ble_cfg_conn == 0xFFFFu || len > sizeof(frame) - 1u)
+    if (conn == 0xFFFFu || len > sizeof(frame) - 1u)
         return FLOSS_ERR_STATE;
     frame[0] = type;
     if (len)
         memcpy(&frame[1], data, len);
-    return floss_gatt_notify(_ble_cfg_conn, _ble_cfg_tx_handle, frame, (uint16_t)(len + 1u));
+    return floss_gatt_notify(conn, _ble_cfg_tx_handle, frame, (uint16_t)(len + 1u));
+}
+
+static floss_err_t _ble_cfg_notify(uint8_t type, const uint8_t *data, uint16_t len)
+{
+    return _ble_cfg_notify_conn(_ble_cfg_conn, type, data, len);
 }
 
 static bool _ble_cfg_out_empty(void)
@@ -510,14 +516,20 @@ static bool _ble_cfg_sink_send_session(webusb_session_s session,
 // The live input report: the newest one wins, so it goes only when nothing else waits on the link.
 // A slow link (the ESP32 empties its LE queue slower than 125 reports a second) would otherwise fill
 // the queue with input nobody wants any more, and the app's replies would wait behind it.
-static bool _ble_cfg_sink_send_input(const uint8_t *data, uint16_t size)
+static bool _ble_cfg_sink_send_input_session(webusb_session_s session,
+                                              const uint8_t *data, uint16_t size)
 {
+    if (session.sink != &_ble_cfg_sink || !_ble_cfg_allowed ||
+        !webusb_session_current(session))
+        return false;
     // Not while an update arrives: nobody watches input then, and the air time is the update's. Not
     // while replies wait either: they go first.
     if (_ble_cfg_update_receiving || !_ble_cfg_out_empty())
         return true;
-    if (_ble_cfg_conn != 0xFFFFu && floss_hci_acl_can_send_fresh(_ble_cfg_conn, 1))
-        _ble_cfg_notify(BLE_CFG_TO_APP_INPUT, data, size);
+    const uint16_t conn = _ble_cfg_conn;
+    if (conn != 0xFFFFu && floss_hci_acl_can_send_fresh(conn, 1) &&
+        webusb_session_current(session) && conn == _ble_cfg_conn)
+        _ble_cfg_notify_conn(conn, BLE_CFG_TO_APP_INPUT, data, size);
     return true;
 }
 
@@ -530,7 +542,7 @@ static bool _ble_cfg_sink_ready(int timeout_ms)
 static const webusb_sink_s _ble_cfg_sink = {
     .send = _ble_cfg_sink_send,
     .send_session = _ble_cfg_sink_send_session,
-    .send_input = _ble_cfg_sink_send_input,
+    .send_input_session = _ble_cfg_sink_send_input_session,
     .ready = _ble_cfg_sink_ready,
 };
 

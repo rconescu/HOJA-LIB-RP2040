@@ -350,7 +350,8 @@ void webusb_send_rawinput(uint64_t timestamp)
                                                         memory_order_acquire);
     webusb_session_s session = webusb_session_capture();
     const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
-    if (!webusb_session_current(session) || !sink->send_input)
+    if (!webusb_session_current(session) ||
+        (!sink->send_input && !sink->send_input_session))
         return;
 
     if (!ready || ready_epoch != stream_epoch ||
@@ -456,11 +457,13 @@ void webusb_send_rawinput(uint64_t timestamp)
         // A transport handoff can occur while constructing this report.
         // Never dereference the new sink through the old session's check.
         if (webusb_session_current(session) && _ready_to_go &&
-            atomic_load_explicit(&_webusb_stream_epoch, memory_order_acquire) == stream_epoch &&
-            !sink->send_input(webusb_input_report, 64) &&
-            webusb_session_current(session))
+            atomic_load_explicit(&_webusb_stream_epoch, memory_order_acquire) == stream_epoch)
         {
-            _webusb_mark_unready();
+            bool sent = sink->send_input_session ?
+                sink->send_input_session(session, webusb_input_report, 64) :
+                sink->send_input(webusb_input_report, 64);
+            if (!sent && webusb_session_current(session))
+                _webusb_mark_unready();
         }
 
         ready = false;

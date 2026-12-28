@@ -43,6 +43,9 @@ struct webusb_sink {
     // validate the exact ticket at the final send boundary.
     bool (*send_session)(webusb_session_s session, const uint8_t *data,
                          uint16_t size);
+    // Optional final link check for live input on reconnecting transports.
+    bool (*send_input_session)(webusb_session_s session, const uint8_t *data,
+                               uint16_t size);
 };
 
 // NULL goes back to USB
