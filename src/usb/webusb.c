@@ -230,9 +230,9 @@ void webusb_stream_stop(void)
 // Can be used to block until webUSB
 // is clear and ready to send output data
 // Set timeout to value greater than zero.
-bool webusb_ready_blocking(int timeout)
+static bool webusb_ready_blocking(const webusb_sink_s *sink, int timeout)
 {
-    return _webusb_sink->ready(timeout);
+    return sink->ready && sink->ready(timeout);
 }
 
 
@@ -336,16 +336,19 @@ void webusb_send_rawinput(uint64_t timestamp)
     if(!_ready_to_go) return;
 
     webusb_drain_replies();
-    if (!_webusb_sink->send_input)
+    webusb_session_s session = webusb_session_capture();
+    const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
+    if (!webusb_session_current(session) || !sink->send_input)
         return;
 
     if(!ready)
     {
-        if(webusb_ready_blocking(256))
+        if(webusb_ready_blocking(sink, 256) && webusb_session_current(session))
         {
             ready = true;
         }
-        else _webusb_mark_unready();
+        else if (webusb_session_current(session))
+            _webusb_mark_unready();
     }
 
     if (interval_run(timestamp, 8000, &interval) && ready)
@@ -430,7 +433,15 @@ void webusb_send_rawinput(uint64_t timestamp)
             break;
         }
 
-        if (!_webusb_sink->send_input(webusb_input_report, 64))
+#if defined(HOJA_WEBUSB_TEST) && HOJA_WEBUSB_TEST
+        extern void webusb_test_before_input_send(void);
+        webusb_test_before_input_send();
+#endif
+        // A transport handoff can occur while constructing this report.
+        // Never dereference the new sink through the old session's check.
+        if (webusb_session_current(session) &&
+            !sink->send_input(webusb_input_report, 64) &&
+            webusb_session_current(session))
         {
             _webusb_mark_unready();
         }
