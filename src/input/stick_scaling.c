@@ -240,9 +240,9 @@ int _compare_joyConfigSlot_by_angle(const void *a, const void *b)
     const joyConfigSlot_s *slot_a = (const joyConfigSlot_s *)a;
     const joyConfigSlot_s *slot_b = (const joyConfigSlot_s *)b;
 
-    if (slot_a->out_angle < slot_b->out_angle)
+    if (slot_a->in_angle < slot_b->in_angle)
         return -1;
-    if (slot_a->out_angle > slot_b->out_angle)
+    if (slot_a->in_angle > slot_b->in_angle)
         return 1;
     return 0;
 }
