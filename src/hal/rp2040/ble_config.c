@@ -321,6 +321,27 @@ static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
     case 0xB5u: return true;
 #endif
+#if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+    case 0xB6u:
+        return size == 4u && packet[1] == 1u && packet[2] < 4u;
+#endif
+#if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE && \
+    defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+    case 0xB7u:
+        if (size < 8u || packet[1] != 1u || packet[3] >= 4u ||
+            !(packet[4] | packet[5] | packet[6] | packet[7]))
+            return false;
+        switch (packet[2])
+        {
+        case 0u: return size == 18u; // BEGIN
+        case 1u: return size >= 11u && size <= 42u &&
+                        packet[9] >= 1u && packet[9] <= 32u &&
+                        size == 10u + packet[9]; // CHUNK
+        case 2u: // COMMIT
+        case 3u: return size == 8u; // CANCEL
+        default: return false;
+        }
+#endif
     default: return false;
     }
 }
