@@ -584,7 +584,8 @@ bool webusb_command_handler_session(webusb_session_s source,
 
         case WEBUSB_ID_CONFIG_COMMAND:
             if (size >= 3)
-                settings_config_command(data[1], data[2], size > 3 ? data[3] : 0xFF);
+                settings_config_command_session(data[1], data[2],
+                                                size > 3 ? data[3] : 0xFF, source);
         break;
 
         case WEBUSB_ID_BLOCK_FINGERPRINTS:

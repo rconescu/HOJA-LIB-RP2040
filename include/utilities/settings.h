@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "devices_shared_types.h"
 #include "settings_shared_types.h"
+#include "usb/webusb.h"
 
 #include "utilities/static_config.h"
 
@@ -109,6 +110,8 @@ void settings_auto_order_defaults(void);
 
 // arg: the command's optional argument (0xFF when none)
 void settings_config_command(cfg_block_t block, uint8_t command, uint8_t arg);
+void settings_config_command_session(cfg_block_t block, uint8_t command, uint8_t arg,
+                                     webusb_session_s session);
 void settings_return_static_block(static_block_t block, setting_callback_t cb);
 void settings_return_config_block(cfg_block_t block, setting_callback_t cb);
 void settings_return_config_block_ctx(cfg_block_t block, setting_callback_ctx_t cb,

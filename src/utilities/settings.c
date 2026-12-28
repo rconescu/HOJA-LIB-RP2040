@@ -205,7 +205,8 @@ void settings_auto_order_defaults(void)
     gamepad_config->auto_order_version = AUTO_ORDER_VERSION;
 }
 
-void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm_t cb)
+void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm_t cb,
+                             webusb_session_s session)
 {
     // CFG_BLOCK_GAMEPAD
     switch(command)
@@ -338,10 +339,15 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
         break;
 
         case GAMEPAD_CMD_SAVE_ALL:
-            if (!profiles_save_with_reply())
+            if (!webusb_session_current(session))
+                return;
+            if (!profiles_save_with_reply_session(session))
             {
+                if (!webusb_session_current(session))
+                    return;
                 settings_commit_blocks();
-                cb(CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
+                webusb_command_confirm_cb_session(session, CFG_BLOCK_GAMEPAD,
+                                                  command, true, NULL, 0);
             }
         break;
     }
@@ -350,13 +356,20 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
 // Input only commands that don't involve writing data
 void settings_config_command(cfg_block_t block, uint8_t command, uint8_t arg)
 {
+    settings_config_command_session(block, command, arg, webusb_session_capture());
+}
+
+void settings_config_command_session(cfg_block_t block, uint8_t command, uint8_t arg,
+                                     webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     switch(block)
     {
         default:
         return;
 
         case CFG_BLOCK_GAMEPAD:
-            _gamepad_config_command(command, arg, webusb_command_confirm_cb);
+            _gamepad_config_command(command, arg, webusb_command_confirm_cb, session);
         break;
 
         case CFG_BLOCK_HOVER:

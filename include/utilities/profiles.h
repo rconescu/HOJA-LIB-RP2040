@@ -67,6 +67,7 @@ bool profiles_save(void);
 
 // A configuration-app save replies only after the pending records are stored.
 bool profiles_save_with_reply(void);
+bool profiles_save_with_reply_session(webusb_session_s session);
 
 // From the task loop: writes one waiting record a run, and answers the app's request once stored
 void profiles_task(uint64_t now_us);

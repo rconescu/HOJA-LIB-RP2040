@@ -701,10 +701,17 @@ profiles_pair_capture_status_t profiles_switch_pair_capture_status(void)
 
 bool profiles_save_with_reply(void)
 {
+    return profiles_save_with_reply_session(webusb_session_capture());
+}
+
+bool profiles_save_with_reply_session(webusb_session_s session)
+{
+    if (!webusb_session_current(session))
+        return false;
     if (!profiles_save())
         return false;
 
-    _profiles_save_session = webusb_session_capture();
+    _profiles_save_session = session;
     _profiles_save_reply_pending = true;
     return true;
 }
