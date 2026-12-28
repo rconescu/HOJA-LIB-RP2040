@@ -7,6 +7,9 @@
 #include "utilities/profiles.h"
 #include "utilities/crc32.h"
 #include "utilities/bench_log.h"
+#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+#include "grip_trace.h"
+#endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
 #include "devices/animations/rgb_rules_config.h"
 #endif
@@ -627,6 +630,18 @@ bool webusb_command_handler_session(webusb_session_s source,
             uint8_t out[64] = {WEBUSB_ID_BENCH_LOG};
             out[1] = (uint8_t)bench_log_read(&out[2], sizeof(out) - 2);
             webusb_send_bulk(out, sizeof(out));
+        }
+        break;
+#endif
+
+#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+        case WEBUSB_ID_GCU_GRIP_TRACE:
+        {
+            // Read only, and tied to the requesting transport session.
+            if (size != 2) return false;
+            uint8_t out[64];
+            if (!gcu_grip_trace_page(data[1], out)) return false;
+            webusb_send_bulk_session(source, out, sizeof(out));
         }
         break;
 #endif

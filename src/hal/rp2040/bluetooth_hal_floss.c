@@ -61,6 +61,12 @@
 #include "utilities/crosscore_utils.h"
 #include "utilities/autodetect.h"
 #include "utilities/boot_timeline.h"
+#if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
+#include "grip_trace.h"
+#define GRIP_TRACE(event, detail, handle) gcu_grip_trace_note((event), (detail), (handle))
+#else
+#define GRIP_TRACE(event, detail, handle) ((void)0)
+#endif
 
 #if defined(HOJA_GCU_R4K_RECONNECT_GRACE)
 #include "devices/battery.h"
@@ -503,6 +509,7 @@ static void _bt_hal_wii_iac_handler(floss_timer_t *t, void *arg)
 
 static void _bt_hal_shutdown(void)
 {
+    GRIP_TRACE(GCU_GRIP_TRACE_SHUTDOWN, 0, 0);
 #if defined(HOJA_GCU_R4K_HOST_MANUAL) && HOJA_GCU_R4K_HOST_MANUAL && \
     defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
     _active_switch_host_valid = false;
@@ -619,6 +626,7 @@ static void _bt_hal_switch_resume_stop(void)
 {
     if (!_switch_resume_active)
         return;
+    GRIP_TRACE(GCU_GRIP_TRACE_GRACE_END, 0, _wii_acl_handle);
     _switch_resume_active = false;
     floss_timer_stop(&_switch_resume_timer);
     floss_timer_stop(&_reconnect_timer);
@@ -691,6 +699,7 @@ static bool _bt_hal_switch_resume_begin(void)
     _bt_hal_apply_scan();
     _reconnect_tries = 0;
     _switch_resume_started_us = time_us_32();
+    GRIP_TRACE(GCU_GRIP_TRACE_GRACE_BEGIN, 0, _wii_acl_handle);
     _switch_resume_active = true;
 #if defined(HOJA_GCU_R4K_NATIVE_WAKE) && HOJA_GCU_R4K_NATIVE_WAKE
     mapper_input_s hovers = {0};
@@ -1872,6 +1881,7 @@ static __attribute__((noinline)) void _bt_hal_switch_hid_liveness_poll(void)
 
 static void _bt_hal_on_disconnected(uint8_t reason)
 {
+    GRIP_TRACE(GCU_GRIP_TRACE_HID_DISCONNECT, reason, _wii_acl_handle);
     _bt_hal_session_closed();
 #if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
     // A console-initiated ACL close should release the player slot. The HID
@@ -1890,6 +1900,7 @@ static void _bt_hal_on_disconnected(uint8_t reason)
 
 static void _bt_hal_on_connect_failed(uint8_t reason, uint16_t channel_status)
 {
+    GRIP_TRACE(GCU_GRIP_TRACE_CONNECT_FAILED, reason, channel_status);
     (void)reason;
     _connected = false;
 
@@ -1973,6 +1984,7 @@ static void _bt_hal_switch_suspend_tick(floss_timer_t *timer, void *arg)
 
 static void _bt_hal_on_control(uint8_t op)
 {
+    GRIP_TRACE(GCU_GRIP_TRACE_HID_CONTROL, op, _wii_acl_handle);
     if (op == FLOSS_HID_CTRL_EXIT_SUSPEND)
     {
         _switch_suspend_pending = false;
@@ -2974,6 +2986,7 @@ static void _bt_hal_gap_event(const floss_gap_evt_t *evt, void *user)
 
     case FLOSS_GAP_EVT_DISCONNECTED:
     {
+        GRIP_TRACE(GCU_GRIP_TRACE_GAP_DISCONNECT, evt->status, evt->handle);
         bool gameplay_acl = evt->handle == _wii_acl_handle;
         if (evt->handle == _wii_acl_handle)
             _wii_acl_handle = BT_HAL_NO_HANDLE;
