@@ -1502,7 +1502,7 @@ void ble_config_task(uint64_t now_us)
     while (_ble_cfg_rx_tail != _ble_cfg_rx_head)
     {
         ble_cfg_rx_s *rx = &_ble_cfg_rx[_ble_cfg_rx_tail];
-        webusb_command_handler(rx->data, rx->len);
+        webusb_command_handler_owned(&_ble_cfg_sink, rx->data, rx->len);
         _ble_cfg_rx_tail = (uint8_t)((_ble_cfg_rx_tail + 1u) % BLE_CFG_RX_LEN);
     }
     webusb_send_rawinput(now_us);

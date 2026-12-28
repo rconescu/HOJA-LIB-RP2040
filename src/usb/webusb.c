@@ -313,10 +313,13 @@ static void _webusb_send_fingerprints(void)
     }
 }
 
-void webusb_command_handler(uint8_t *data, uint32_t size)
+bool webusb_command_handler_owned(const webusb_sink_s *source_sink,
+                                  uint8_t *data, uint32_t size)
 {
-    if (!data || size == 0)
-        return;
+    // A queued command from a disconnected radio or an active USB endpoint
+    // must not run through another session's global reply sink.
+    if (source_sink != webusb_get_sink() || !data || size == 0)
+        return false;
 
     // The app's motion view wants standard IMU data. Through the dongle or BLE a game may be using
     // the IMU in another mode (a Switch's quaternions), so leave it be.
@@ -457,7 +460,13 @@ void webusb_command_handler(uint8_t *data, uint32_t size)
         case WEBUSB_LEGACY_GET_FW_VERSION:
             // Do nothing
         break;
-    }   
+    }
+    return true;
+}
+
+void webusb_command_handler(uint8_t *data, uint32_t size)
+{
+    (void)webusb_command_handler_owned(NULL, data, size);
 }
 
 void webusb_version_read(uint8_t type)

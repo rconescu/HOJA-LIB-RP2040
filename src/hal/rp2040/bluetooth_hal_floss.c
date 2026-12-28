@@ -2462,7 +2462,8 @@ static void _bt_hal_dongle_task(uint64_t timestamp)
     {
         bt_hal_dongle_config_rx_s *rx = &_dongle_config_rx[_dongle_config_rx_tail];
         if (rx->len)
-            webusb_command_handler(rx->data, rx->len);
+            webusb_command_handler_owned(&_bt_hal_dongle_webusb_sink,
+                                         rx->data, rx->len);
         else
             webusb_stream_stop();
         _dongle_config_rx_tail = (uint8_t)((_dongle_config_rx_tail + 1u) % BT_HAL_DONGLE_CONFIG_RX_LEN);
