@@ -207,12 +207,16 @@ uint8_t _webusb_focused_hover = 0;
 uint8_t _webusb_report_mode = WEBUSB_INPUT_RAW;
 
 static atomic_bool _ready_to_go = false;
+// A stream may stop and restart while the same transport session remains.
+// Cached transport readiness must not survive that boundary.
+static atomic_uint _webusb_stream_epoch = 1u;
 
 static void _webusb_mark_unready(void)
 {
     if(!_ready_to_go)
         return;
 
+    atomic_fetch_add_explicit(&_webusb_stream_epoch, 1u, memory_order_acq_rel);
     _ready_to_go = false;
     mapper_webusb_remap_preview_end();
 }
@@ -332,20 +336,32 @@ void webusb_send_rawinput(uint64_t timestamp)
     static imu_data_s imu = {0};
 
     static bool ready = false;
+    static webusb_session_s ready_session = {0};
+    static uint32_t ready_epoch = 0;
 
-    if(!_ready_to_go) return;
+    if(!_ready_to_go)
+    {
+        ready = false;
+        return;
+    }
 
     webusb_drain_replies();
+    const uint32_t stream_epoch = atomic_load_explicit(&_webusb_stream_epoch,
+                                                        memory_order_acquire);
     webusb_session_s session = webusb_session_capture();
     const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
     if (!webusb_session_current(session) || !sink->send_input)
         return;
 
-    if(!ready)
+    if (!ready || ready_epoch != stream_epoch ||
+        !webusb_session_current(ready_session))
     {
+        ready = false;
         if(webusb_ready_blocking(sink, 256) && webusb_session_current(session))
         {
             ready = true;
+            ready_session = session;
+            ready_epoch = stream_epoch;
         }
         else if (webusb_session_current(session))
             _webusb_mark_unready();
@@ -439,7 +455,8 @@ void webusb_send_rawinput(uint64_t timestamp)
 #endif
         // A transport handoff can occur while constructing this report.
         // Never dereference the new sink through the old session's check.
-        if (webusb_session_current(session) &&
+        if (webusb_session_current(session) && _ready_to_go &&
+            atomic_load_explicit(&_webusb_stream_epoch, memory_order_acquire) == stream_epoch &&
             !sink->send_input(webusb_input_report, 64) &&
             webusb_session_current(session))
         {
