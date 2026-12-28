@@ -24,13 +24,25 @@ typedef enum
   WEBUSB_INPUT_RAW = 255, 
 } webusb_report_id_t;
 
-// Where WebUSB traffic for the config app goes: USB, or the dongle's tunnel
-typedef struct
-{
-    bool (*send)(const uint8_t *data, uint16_t size);       // Replies, in order and all delivered
-    bool (*send_input)(const uint8_t *data, uint16_t size); // The live input report (newest wins)
+typedef struct webusb_sink webusb_sink_s;
+// A queued configuration operation keeps this ticket until its reply. The
+// generation changes even when the same transport reconnects and reclaims
+// the sink. NULL sink denotes USB; generation zero is invalid.
+typedef struct {
+    const webusb_sink_s *sink;
+    uint32_t generation;
+} webusb_session_s;
+
+// Where WebUSB traffic for the config app goes: USB, or a radio tunnel.
+struct webusb_sink {
+    bool (*send)(const uint8_t *data, uint16_t size);       // Legacy replies
+    bool (*send_input)(const uint8_t *data, uint16_t size); // Live input, newest wins
     bool (*ready)(int timeout_ms);
-} webusb_sink_s;
+    // Optional: a sink that reuses its static object across connections can
+    // validate the exact ticket at the final send boundary.
+    bool (*send_session)(webusb_session_s session, const uint8_t *data,
+                         uint16_t size);
+};
 
 // NULL goes back to USB
 void webusb_set_sink(const webusb_sink_s *sink);
@@ -41,13 +53,6 @@ const webusb_sink_s *webusb_get_sink(void);
 bool webusb_set_sink_if_current(const webusb_sink_s *expected,
                                 const webusb_sink_s *replacement);
 
-// A queued configuration operation keeps this ticket until its reply. The
-// generation changes even when the same transport reconnects and reclaims
-// the sink. NULL sink denotes USB; generation zero is invalid.
-typedef struct {
-    const webusb_sink_s *sink;
-    uint32_t generation;
-} webusb_session_s;
 webusb_session_s webusb_session_capture(void);
 bool webusb_session_current(webusb_session_s session);
 // Release only the exact claim that created this ticket, including reconnects

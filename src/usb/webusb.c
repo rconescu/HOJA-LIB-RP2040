@@ -239,7 +239,9 @@ static void _webusb_send_deferred(void)
             // Use the captured sink, not the global pointer: a handoff after
             // the check must not route an old reply into the new transport.
             const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
-            if (!sink->send(data, size) && webusb_session_current(session))
+            bool sent = sink->send_session ?
+                sink->send_session(session, data, size) : sink->send(data, size);
+            if (!sent && webusb_session_current(session))
                 _webusb_mark_unready();
         }
     }
@@ -264,7 +266,9 @@ bool webusb_send_bulk_session(webusb_session_s session,
     extern void webusb_test_before_direct_send(void);
     webusb_test_before_direct_send();
 #endif
-    if (!sink->send(data, size))
+    bool sent = sink->send_session ?
+        sink->send_session(session, data, size) : sink->send(data, size);
+    if (!sent)
     {
         if (webusb_session_current(session))
             _webusb_mark_unready();

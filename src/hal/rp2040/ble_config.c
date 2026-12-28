@@ -229,10 +229,14 @@ static bool _secure_command_queued;
 static bool _secure_command_waiting;
 static bool _secure_webusb_fenced;
 static uint64_t _secure_command_started_us;
+static const webusb_sink_s _secure_webusb_sink;
 
-static bool _secure_sink_send(const uint8_t *data, uint16_t size)
+static bool _secure_sink_send_session(webusb_session_s session,
+                                      const uint8_t *data, uint16_t size)
 {
-    if (!_secure_reply_pending || !_secure_command_waiting || _secure_reply_len ||
+    if (session.sink != &_secure_webusb_sink ||
+        session.generation != _secure_webusb_session.generation ||
+        !_secure_reply_pending || !_secure_command_waiting || _secure_reply_len ||
         !webusb_session_current(_secure_webusb_session) || !data ||
         size == 0u || size > GCU_SECURE_WEBUSB_MAX)
         return false;
@@ -251,7 +255,7 @@ static bool _secure_sink_ready(int timeout_ms)
 }
 
 static const webusb_sink_s _secure_webusb_sink = {
-    .send = _secure_sink_send,
+    .send_session = _secure_sink_send_session,
     .send_input = NULL, // Settings replies only; never stream gameplay input.
     .ready = _secure_sink_ready,
 };
