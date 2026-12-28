@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "usb/webusb.h"
 
 // Classic hosts are separate from the manufacturer's active Switch pair and the native Switch 2 bond.
 // A console type is never inferred from its address. Only a confirmed type permits a wake strategy.
@@ -179,6 +180,8 @@ bool console_hosts_config_reply(uint8_t index, uint8_t out[CONSOLE_HOSTS_CONFIG_
 #define CONSOLE_HOSTS_CONTROL_CLEAR_CONFIRM 4u
 #define CONSOLE_HOSTS_CONTROL_PRIORITY 5u
 void console_hosts_control_command(const uint8_t *data, uint32_t size);
+void console_hosts_control_command_session(const uint8_t *data, uint32_t size,
+                                           webusb_session_s session);
 void console_hosts_control_task(void);
 void console_hosts_control_fail_pending(void);
 

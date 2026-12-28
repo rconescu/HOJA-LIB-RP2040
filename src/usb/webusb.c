@@ -559,6 +559,10 @@ bool webusb_command_handler_session(webusb_session_s source,
 
     _ready_to_go = true;
     mapper_app_heard();
+#if defined(HOJA_WEBUSB_TEST) && HOJA_WEBUSB_TEST
+    extern void webusb_test_before_command_dispatch(void);
+    webusb_test_before_command_dispatch();
+#endif
     switch(data[0])
     {
         case WEBUSB_ID_READ_CONFIG_BLOCK:
@@ -588,36 +592,36 @@ bool webusb_command_handler_session(webusb_session_s source,
         break;
 
         case WEBUSB_ID_PROFILE:
-            profiles_webusb(data, size);
+            profiles_webusb_session(data, size, source);
         break;
 
 #if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
         case PROFILES_SNAPSHOT_ID:
-            profiles_snapshot_webusb(data, size);
+            profiles_snapshot_webusb_session(data, size, source);
         break;
 #endif
 
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
         case 0xB7u:
-            profiles_restore_webusb(data, size);
+            profiles_restore_webusb_session(data, size, source);
         break;
 #endif
 
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
         case RGB_RULES_CONFIG_ID:
-            rgb_rules_config_command(data, size);
+            rgb_rules_config_command_session(data, size, source);
         break;
 #endif
 
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
         case TURBO_CONFIG_ID:
-            turbo_config_command(data, size);
+            turbo_config_command_session(data, size, source);
         break;
 #endif
 
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
         case FACE_SEQUENCE_CONFIG_ID:
-            face_sequence_config_command(data, size);
+            face_sequence_config_command_session(data, size, source);
         break;
 #endif
 
@@ -646,7 +650,7 @@ bool webusb_command_handler_session(webusb_session_s source,
 
 #if defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL
         case CONSOLE_HOSTS_CONTROL_ID:
-            console_hosts_control_command(data, size);
+            console_hosts_control_command_session(data, size, source);
         break;
 #endif
 

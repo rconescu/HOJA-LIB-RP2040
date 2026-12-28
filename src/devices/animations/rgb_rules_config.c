@@ -26,9 +26,15 @@ static void reply(uint8_t op, uint8_t status, uint8_t index, webusb_session_s se
 
 void rgb_rules_config_command(const uint8_t *data, uint32_t size)
 {
+    rgb_rules_config_command_session(data, size, webusb_session_capture());
+}
+
+void rgb_rules_config_command_session(const uint8_t *data, uint32_t size,
+                                      webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     const uint8_t op = data && size > 2 ? data[2] : 0xffu;
     const uint8_t index = data && size > 3 ? data[3] : 0xffu;
-    const webusb_session_s session = webusb_session_capture();
     if (!data || size < 3 || data[0] != RGB_RULES_CONFIG_ID ||
         data[1] != RGB_RULES_CONFIG_VERSION ||
         !((op == RGB_RULES_CONFIG_HEADER && size == 3) ||

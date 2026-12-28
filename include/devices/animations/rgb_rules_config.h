@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "usb/webusb.h"
 
 // Optional GCU extension on the existing USB/authenticated BLE configuration
 // transport. Every operation is serialized by the settings task.
@@ -17,6 +18,8 @@
 #define RGB_RULES_CONFIG_THRESHOLD_SET 6u
 
 void rgb_rules_config_command(const uint8_t *data, uint32_t size);
+void rgb_rules_config_command_session(const uint8_t *data, uint32_t size,
+                                      webusb_session_s session);
 bool rgb_rules_config_task(void);
 void rgb_rules_config_fail_pending(void);
 

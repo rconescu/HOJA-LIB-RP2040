@@ -23,8 +23,14 @@ static void reply(uint8_t op, uint8_t status, uint8_t profile, webusb_session_s 
 
 void turbo_config_command(const uint8_t *data, uint32_t size)
 {
+    turbo_config_command_session(data, size, webusb_session_capture());
+}
+
+void turbo_config_command_session(const uint8_t *data, uint32_t size,
+                                  webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     const uint8_t op = data && size > 2 ? data[2] : 0xffu;
-    const webusb_session_s session = webusb_session_capture();
     if (!data || size < 3 || data[0] != TURBO_CONFIG_ID ||
         data[1] != TURBO_CONFIG_VERSION)
     {

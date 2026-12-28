@@ -53,9 +53,15 @@ static void encode(uint8_t *data, const face_sequence_s *value)
 
 void face_sequence_config_command(const uint8_t *data, uint32_t size)
 {
+    face_sequence_config_command_session(data, size, webusb_session_capture());
+}
+
+void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
+                                          webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     const uint8_t op = data && size > 2 ? data[2] : 0xffu;
     const uint8_t profile = data && size > 3 ? data[3] : 0xffu;
-    const webusb_session_s session = webusb_session_capture();
     if (!data || size < 4 || data[0] != FACE_SEQUENCE_CONFIG_ID ||
         data[1] != FACE_SEQUENCE_CONFIG_VERSION || profile >= FACE_SEQUENCE_PROFILE_COUNT) {
         reply(op, STATUS_INVALID, profile, session);

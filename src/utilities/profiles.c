@@ -931,7 +931,12 @@ void profiles_task(uint64_t now_us)
 
 void profiles_webusb(const uint8_t *data, uint32_t size)
 {
-    const webusb_session_s session = webusb_session_capture();
+    profiles_webusb_session(data, size, webusb_session_capture());
+}
+
+void profiles_webusb_session(const uint8_t *data, uint32_t size,
+                             webusb_session_s session)
+{
     if (!webusb_session_current(session))
         return;
     const profiles_op_t op = (size > 1) ? (profiles_op_t)data[1] : PROFILES_OP_INFO;
@@ -958,10 +963,15 @@ void profiles_webusb(const uint8_t *data, uint32_t size)
 // replaced during transfer. An owner app must also compare two complete passes.
 void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
 {
+    profiles_snapshot_webusb_session(data, size, webusb_session_capture());
+}
+
+void profiles_snapshot_webusb_session(const uint8_t *data, uint32_t size,
+                                      webusb_session_s session)
+{
     if (!data || size != 4 || data[0] != PROFILES_SNAPSHOT_ID || data[1] != 1u ||
         data[2] >= PROFILES_COUNT)
         return;
-    const webusb_session_s session = webusb_session_capture();
     if (!webusb_session_current(session))
         return;
 
@@ -1017,13 +1027,18 @@ void profiles_snapshot_webusb(const uint8_t *data, uint32_t size)
 // firmware independently checks the current CRC again at BEGIN and COMMIT.
 void profiles_restore_webusb(const uint8_t *data, uint32_t size)
 {
+    profiles_restore_webusb_session(data, size, webusb_session_capture());
+}
+
+void profiles_restore_webusb_session(const uint8_t *data, uint32_t size,
+                                     webusb_session_s session)
+{
     if (!data || size < 8u || data[0] != 0xB7u || data[1] != 1u ||
         data[3] >= PROFILES_COUNT)
         return;
     const uint8_t op = data[2];
     const uint8_t profile = data[3];
     const uint32_t token = _profiles_restore_u32(&data[4]);
-    const webusb_session_s session = webusb_session_capture();
     if (!webusb_session_current(session))
         return;
     if (_profiles_restore.state != RESTORE_IDLE &&

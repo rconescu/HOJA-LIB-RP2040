@@ -495,9 +495,15 @@ static void _console_hosts_control_reply(uint8_t op, uint8_t index, uint8_t stat
 
 void console_hosts_control_command(const uint8_t *data, uint32_t size)
 {
+    console_hosts_control_command_session(data, size, webusb_session_capture());
+}
+
+void console_hosts_control_command_session(const uint8_t *data, uint32_t size,
+                                           webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     uint8_t op = size > 2 && data ? data[2] : 0xFFu;
     uint8_t index = size > 3 && data ? data[3] : CONSOLE_HOSTS_AUTO;
-    const webusb_session_s session = webusb_session_capture();
     if (!data || size < 4 || data[0] != CONSOLE_HOSTS_CONTROL_ID ||
         data[1] != CONSOLE_HOSTS_CONTROL_VERSION ||
         !((op == CONSOLE_HOSTS_CONTROL_SELECT &&
