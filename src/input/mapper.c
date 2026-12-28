@@ -929,7 +929,8 @@ const mapper_override_s _mapper_overrides[4] = {0};
 #endif
 
 static inline void _mapper_set_defaults(inputConfigSlot_s *cfg_slots, const int8_t *output_codes,
-                                        const uint16_t *static_outputs, uint8_t *output_types)
+                                        const uint16_t *static_outputs,
+                                        const mapper_output_type_t *output_types)
 {
     for(int i = 0; i < MAPPER_INPUT_COUNT; i++)
     {
