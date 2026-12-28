@@ -449,6 +449,14 @@ static void _ble_cfg_allow(bool allowed)
     }
 }
 
+void ble_config_dongle_stopped(void)
+{
+    // The only non-USB predecessor today is the dongle. Its stop may run
+    // while BLE owns WebUSB, so BLE must return to USB when it later closes.
+    if (_ble_cfg_allowed)
+        _ble_cfg_prev_sink = NULL;
+}
+
 /***********************************************/
 /********* The code ****************************/
 

@@ -3703,6 +3703,7 @@ void transport_bt_task(uint64_t timestamp)
 void transport_dongle_stop(void)
 {
     // The radio stays up for whatever comes next (Auto mode moving on to a host restarts it)
+    ble_config_dongle_stopped();
     webusb_set_sink_if_current(&_bt_hal_dongle_webusb_sink, NULL);
     if (_dongle_rel)
     {

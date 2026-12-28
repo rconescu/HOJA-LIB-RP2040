@@ -39,4 +39,9 @@ void ble_config_reopen_beacon(void);
 // air time. Without one the app gets the fast link.
 void ble_config_set_game_link(bool game);
 
+// The dongle can stop while a BLE configuration session has temporarily
+// displaced its WebUSB sink. Forget that predecessor before BLE disconnects,
+// so a stopped dongle is never restored as the reply destination.
+void ble_config_dongle_stopped(void);
+
 #endif
