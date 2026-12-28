@@ -234,8 +234,14 @@ static void _webusb_send_deferred(void)
         memcpy(data, _webusb_deferred[i], size);
         _webusb_deferred_tail = (uint8_t)((i + 1u) % WEBUSB_DEFERRED_LEN);
         _webusb_deferred_lock_leave(irq);
-        if (webusb_session_current(session) && !_webusb_sink->send(data, size))
-            _webusb_mark_unready();
+        if (webusb_session_current(session))
+        {
+            // Use the captured sink, not the global pointer: a handoff after
+            // the check must not route an old reply into the new transport.
+            const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
+            if (!sink->send(data, size) && webusb_session_current(session))
+                _webusb_mark_unready();
+        }
     }
 }
 
@@ -251,9 +257,17 @@ bool webusb_send_bulk_session(webusb_session_s session,
                                                     memory_order_acquire))
         return _webusb_defer(data, size, session);
 
-    if (!_webusb_sink->send(data, size))
+    const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
+    if (!webusb_session_current(session))
+        return false;
+#if defined(HOJA_WEBUSB_TEST) && HOJA_WEBUSB_TEST
+    extern void webusb_test_before_direct_send(void);
+    webusb_test_before_direct_send();
+#endif
+    if (!sink->send(data, size))
     {
-        _webusb_mark_unready();
+        if (webusb_session_current(session))
+            _webusb_mark_unready();
         return false;
     }
     return true;
