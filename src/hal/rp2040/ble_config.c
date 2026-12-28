@@ -186,6 +186,8 @@ static uint16_t _ble_cfg_tx_handle = 0;
 #define BLE_SECURE_HOLD_US 2000000u
 #define BLE_SECURE_MODE_US 120000000u
 #define BLE_SECURE_REJECT_RETRY_US 1000000u
+#define BLE_SECURE_COMMAND_TIMEOUT_US 5000000u
+#define BLE_SECURE_REPLY_MAX (GCU_SECURE_FRAME_HEADER + 2u + GCU_SECURE_WEBUSB_MAX)
 // A distinct service; legacy HHL handles and packets remain unchanged.
 static const uint8_t _secure_uuid[16] = {0x20, 0x9E, 0x8B, 0x7C, 0x1A, 0x6D, 0x2E, 0x9F,
                                         0x5A, 0x4C, 0x6D, 0x3E, 0xA0, 0xF0, 0xC1, 0xB4};
@@ -216,10 +218,86 @@ static gcu_passkey_input_t _secure_passkey;
 static floss_smp_config_t _secure_previous_smp;
 static floss_smp_config_t _secure_active_smp;
 static bool _secure_smp_saved;
-static uint8_t _secure_reply[GCU_SECURE_FRAME_MAX];
+static uint8_t _secure_reply[BLE_SECURE_REPLY_MAX];
 static uint8_t _secure_reply_len;
 static uint32_t _secure_reply_sequence;
 static bool _secure_reply_pending;
+static webusb_session_s _secure_webusb_session;
+static uint8_t _secure_command[GCU_SECURE_WEBUSB_MAX];
+static uint8_t _secure_command_len;
+static bool _secure_command_queued;
+static bool _secure_command_waiting;
+static bool _secure_webusb_fenced;
+static uint64_t _secure_command_started_us;
+
+static bool _secure_sink_send(const uint8_t *data, uint16_t size)
+{
+    if (!_secure_reply_pending || !_secure_command_waiting || _secure_reply_len ||
+        !webusb_session_current(_secure_webusb_session) || !data ||
+        size == 0u || size > GCU_SECURE_WEBUSB_MAX)
+        return false;
+    _secure_reply[GCU_SECURE_FRAME_HEADER] = 0u;
+    _secure_reply[GCU_SECURE_FRAME_HEADER + 1u] = (uint8_t)size;
+    memcpy(&_secure_reply[GCU_SECURE_FRAME_HEADER + 2u], data, size);
+    _secure_reply_len = (uint8_t)(GCU_SECURE_FRAME_HEADER + 2u + size);
+    _secure_command_waiting = false;
+    return true;
+}
+
+static bool _secure_sink_ready(int timeout_ms)
+{
+    (void)timeout_ms;
+    return webusb_session_current(_secure_webusb_session);
+}
+
+static const webusb_sink_s _secure_webusb_sink = {
+    .send = _secure_sink_send,
+    .send_input = NULL, // Settings replies only; never stream gameplay input.
+    .ready = _secure_sink_ready,
+};
+
+static void _secure_command_fail(uint8_t status)
+{
+    _secure_reply[GCU_SECURE_FRAME_HEADER] = status;
+    _secure_reply[GCU_SECURE_FRAME_HEADER + 1u] = 0u;
+    _secure_reply_len = GCU_SECURE_FRAME_HEADER + 2u;
+    _secure_command_queued = false;
+    _secure_command_waiting = false;
+    if (status == 2u)
+        _secure_webusb_fenced = true; // A late old reply must never fill a new command slot.
+}
+
+static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
+{
+    if (!packet || size < 3u || size > GCU_SECURE_WEBUSB_MAX)
+        return false;
+    switch (packet[0])
+    {
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
+    case 0xB3u: return true;
+#endif
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    case 0xB4u: return true;
+#endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+    case 0xB5u: return true;
+#endif
+    default: return false;
+    }
+}
+
+static bool _secure_webusb_accept(const uint8_t *packet, size_t size, void *unused)
+{
+    (void)unused;
+    if (!_secure_webusb_allowed(packet, size) ||
+        !webusb_session_current(_secure_webusb_session) ||
+        _secure_command_queued || _secure_command_waiting)
+        return false;
+    memcpy(_secure_command, packet, size);
+    _secure_command_len = (uint8_t)size;
+    _secure_command_queued = true;
+    return true;
+}
 
 static void _secure_reply_clear(void)
 {
@@ -227,6 +305,11 @@ static void _secure_reply_clear(void)
     _secure_reply_len = 0;
     _secure_reply_sequence = 0;
     _secure_reply_pending = false;
+    memset(_secure_command, 0, sizeof _secure_command);
+    _secure_command_len = 0;
+    _secure_command_queued = false;
+    _secure_command_waiting = false;
+    _secure_command_started_us = 0;
 }
 
 static uint32_t _secure_frame_sequence(const uint8_t *frame)
@@ -278,7 +361,7 @@ static const floss_gatt_attr_t _secure_service[] = {
     FLOSS_GATT_CHARACTERISTIC(FLOSS_GATT_PROP_READ),
     {.uuid128 = _secure_reply_uuid,
      .perms = FLOSS_GATT_P_READ,
-     .read = _secure_reply_read, .max_len = GCU_SECURE_FRAME_MAX},
+     .read = _secure_reply_read, .max_len = BLE_SECURE_REPLY_MAX},
 };
 #endif
 
@@ -967,10 +1050,8 @@ static void _ble_cfg_beacon_start(uint64_t now_us)
 }
 
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
-// The first candidate is deliberately read-only: authenticated nonce read
-// followed by a sequenced PING. WebUSB settings and firmware update commands
-// cannot pass this GATT callback until an independently qualified reply path
-// and permission map exist.
+// Claim the WebUSB reply sink only after a durable authenticated link. The
+// ordinary HHL service keeps its own enrollment and wire format.
 static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
                               const floss_gatt_attr_t *attr, uint16_t offset,
                               uint8_t *out, uint16_t cap)
@@ -992,6 +1073,8 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
         return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (!_secure_channel.session.active)
     {
+        if (webusb_get_sink() != NULL)
+            return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
         _secure_reply_clear();
         uint8_t bytes[8];
         if (!gcu_hci_nonce_take(&_secure_nonce, bytes))
@@ -1005,6 +1088,14 @@ static int _secure_nonce_read(uint16_t conn, uint16_t attr_handle,
                                       _ble_cfg_game, _ble_cfg_allowed))
             return -FLOSS_ATT_ERR_UNLIKELY;
         gcu_secure_channel_security(&_secure_channel, conn, _secure_link_epoch, 4);
+        webusb_set_sink(&_secure_webusb_sink);
+        _secure_webusb_session = webusb_session_capture();
+        _secure_webusb_fenced = false;
+        if (!webusb_session_current(_secure_webusb_session))
+        {
+            gcu_secure_channel_close(&_secure_channel);
+            return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
+        }
     }
     else if (_secure_channel.session.connection != conn ||
              _secure_channel.session.link_epoch != _secure_link_epoch)
@@ -1037,10 +1128,16 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
         return FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (offset || !data || len < GCU_SECURE_FRAME_HEADER)
         return FLOSS_ATT_ERR_INVALID_VALUE_LEN;
+    const bool web_packet = data[1] == GCU_SECURE_OP_WEBUSB;
+    if (web_packet &&
+        (_secure_webusb_fenced || !webusb_session_current(_secure_webusb_session) ||
+         !_secure_webusb_allowed(data + GCU_SECURE_FRAME_HEADER,
+                                 len - GCU_SECURE_FRAME_HEADER)))
+        return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
     bool ack = data[1] == GCU_SECURE_OP_ACK;
     if (ack)
     {
-        if (!_secure_reply_pending)
+        if (!_secure_reply_pending || !_secure_reply_len)
             return FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
         if (len != GCU_SECURE_FRAME_HEADER + 4u ||
             ((uint32_t)data[14] | (uint32_t)data[15] << 8 |
@@ -1053,7 +1150,8 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
     gcu_secure_result_t result = gcu_secure_channel_write(
         &_secure_channel, conn, _secure_link_epoch,
         floss_smp_security_level(conn), sys_hal_now_us(),
-        _ble_cfg_game, _ble_cfg_allowed, data, len, NULL, NULL);
+        _ble_cfg_game, _ble_cfg_allowed, data, len,
+        web_packet ? _secure_webusb_accept : NULL, NULL);
     if (result == GCU_SECURE_ACCEPTED)
     {
         if (ack)
@@ -1064,7 +1162,14 @@ static uint8_t _secure_rx_write(uint16_t conn, uint16_t attr_handle,
             // This supports multi-read ATT replies without a timing guess.
             memcpy(_secure_reply, data, GCU_SECURE_FRAME_HEADER);
             _secure_reply_len = GCU_SECURE_FRAME_HEADER;
-            if (data[1] == GCU_SECURE_OP_STATUS)
+            if (web_packet)
+            {
+                // The task owns settings and flash. The read remains BUSY
+                // until its one WebUSB response arrives or the deadline ends.
+                _secure_reply_len = 0;
+                _secure_command_started_us = sys_hal_now_us();
+            }
+            else if (data[1] == GCU_SECURE_OP_STATUS)
             {
                 // Read cached snapshots only; no ADC or flash work on the ATT path.
                 battery_status_s battery = {0};
@@ -1155,6 +1260,8 @@ static int _secure_reply_read(uint16_t conn, uint16_t attr_handle,
         return -FLOSS_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (!_secure_reply_pending)
         return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
+    if (!_secure_reply_len)
+        return -FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
     if (!out || offset > _secure_reply_len)
         return -FLOSS_ATT_ERR_INVALID_OFFSET;
     uint16_t remaining = (uint16_t)(_secure_reply_len - offset);
@@ -1191,6 +1298,9 @@ static void _secure_exit(bool disconnect_link)
     _secure_mode_since = 0;
     _ble_cfg_beacon_until = 0;
     _secure_reply_clear();
+    (void)webusb_set_sink_if_session(_secure_webusb_session, NULL);
+    _secure_webusb_session = (webusb_session_s){0};
+    _secure_webusb_fenced = false;
     gcu_secure_channel_close(&_secure_channel);
     gcu_hci_nonce_cancel(&_secure_nonce);
     gcu_passkey_input_cancel(&_secure_passkey);
@@ -1225,6 +1335,8 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
         _secure_bond_confirmed = false;
         gcu_secure_channel_close(&_secure_channel);
         _secure_reply_clear();
+        (void)webusb_set_sink_if_session(_secure_webusb_session, NULL);
+        _secure_webusb_session = (webusb_session_s){0};
     }
     else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED)
     {
@@ -1289,6 +1401,28 @@ static void _secure_task(uint64_t now_us, const mapper_input_s *input)
                                      _ble_cfg_allowed);
             if (!_secure_channel.session.active)
                 _secure_reply_clear();
+        }
+        if (_secure_webusb_session.generation &&
+            !webusb_session_current(_secure_webusb_session))
+        {
+            _secure_exit(true);
+            return;
+        }
+        if (_secure_command_queued)
+        {
+            _secure_command_queued = false;
+            _secure_command_waiting = true;
+            if (!webusb_command_handler_session(_secure_webusb_session,
+                                                _secure_command, _secure_command_len))
+                _secure_command_fail(1u);
+        }
+        if (_secure_command_waiting)
+        {
+            if (now_us < _secure_command_started_us ||
+                now_us - _secure_command_started_us >= BLE_SECURE_COMMAND_TIMEOUT_US)
+                _secure_command_fail(2u);
+            else
+                webusb_drain_replies(); // No live input stream or readiness wait.
         }
         if (_secure_passkey.active)
         {
@@ -1413,6 +1547,9 @@ void ble_config_setup(const char *name, bool slow_beacon)
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
     // floss_init discarded the prior stack's command queue. Reset local mode
     // state without restoring a policy snapshot from that older stack.
+    (void)webusb_set_sink_if_session(_secure_webusb_session, NULL);
+    _secure_webusb_session = (webusb_session_s){0};
+    _secure_webusb_fenced = false;
     _secure_mode = false;
     _secure_smp_saved = false;
     _secure_conn = 0xFFFFu;

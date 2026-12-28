@@ -50,6 +50,10 @@ typedef struct {
 } webusb_session_s;
 webusb_session_s webusb_session_capture(void);
 bool webusb_session_current(webusb_session_s session);
+// Release only the exact claim that created this ticket, including reconnects
+// through the same sink pointer. Transport ownership changes run on one task.
+bool webusb_set_sink_if_session(webusb_session_s expected,
+                                const webusb_sink_s *replacement);
 bool webusb_send_bulk_session(webusb_session_s session,
                               const uint8_t *data, uint16_t size);
 
@@ -71,6 +75,9 @@ bool webusb_command_handler_owned(const webusb_sink_s *source_sink,
 // commands from its previous link.
 bool webusb_command_handler_session(webusb_session_s source,
                                     uint8_t *data, uint32_t size);
+// Drain session-bound replies on the transport task without enabling live
+// input streaming or waiting for transport readiness.
+void webusb_drain_replies(void);
 void webusb_send_rawinput(uint64_t timestamp);
 
 #endif

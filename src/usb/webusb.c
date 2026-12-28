@@ -141,6 +141,15 @@ bool webusb_session_current(webusb_session_s session)
         session.sink == webusb_get_sink();
 }
 
+bool webusb_set_sink_if_session(webusb_session_s expected,
+                                const webusb_sink_s *replacement)
+{
+    if (!webusb_session_current(expected))
+        return false;
+    webusb_set_sink(replacement);
+    return true;
+}
+
 bool webusb_set_sink_if_current(const webusb_sink_s *expected,
                                 const webusb_sink_s *replacement)
 {
@@ -230,9 +239,7 @@ static void _webusb_send_deferred(void)
     }
 }
 
-#if defined(HOJA_WEBUSB_TEST) && HOJA_WEBUSB_TEST
-void webusb_test_drain_deferred(void) { _webusb_send_deferred(); }
-#endif
+void webusb_drain_replies(void) { _webusb_send_deferred(); }
 
 bool webusb_send_bulk_session(webusb_session_s session,
                               const uint8_t *data, uint16_t size)
@@ -268,7 +275,9 @@ void webusb_send_rawinput(uint64_t timestamp)
 
     if(!_ready_to_go) return;
 
-    _webusb_send_deferred();
+    webusb_drain_replies();
+    if (!_webusb_sink->send_input)
+        return;
 
     if(!ready)
     {
