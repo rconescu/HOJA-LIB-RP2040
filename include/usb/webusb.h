@@ -58,6 +58,8 @@ bool webusb_outputting_check();
 // app's next command
 void webusb_stream_stop(void);
 void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success, uint8_t *data, uint32_t size);
+void webusb_command_confirm_cb_session(webusb_session_s session, uint8_t config_block,
+                                       uint8_t cmd, bool success, uint8_t *data, uint32_t size);
 void webusb_send_bulk(const uint8_t *data, uint16_t size);
 void webusb_command_handler(uint8_t *data, uint32_t size);
 // Wireless callers supply the sink that owns their link. Refuse a queued

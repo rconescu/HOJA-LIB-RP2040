@@ -129,7 +129,7 @@ _Static_assert(sizeof(profiles_global_head_s) + sizeof(settings_live_s) <= RECOR
 
 static bool _profiles_ready = false;
 static bool _profiles_save_reply_pending;
-static const webusb_sink_s *_profiles_save_sink;
+static webusb_session_s _profiles_save_session;
 static uint8_t _profiles_active = 0;
 static uint8_t _profiles_names[PROFILES_COUNT][PROFILES_NAME_LEN];
 static uint8_t _profiles_dirty_mask = 0; // Profiles to store from the live settings (bit per profile)
@@ -153,7 +153,7 @@ static struct {
     uint32_t old_crc;
     uint32_t new_crc;
     uint32_t expires;
-    const webusb_sink_s *sink;
+    webusb_session_s session;
     profile_s staged;
 } _profiles_restore;
 static uint32_t _profiles_restore_tick;
@@ -439,14 +439,19 @@ static uint32_t _profiles_restore_u32(const uint8_t *data)
 
 static void _profiles_restore_reply(uint8_t op, uint8_t status, uint8_t profile,
                                     uint8_t next_part, uint32_t token,
-                                    const webusb_sink_s *sink)
+                                    webusb_session_s session)
 {
-    if (sink != webusb_get_sink())
-        return;
     uint8_t out[10] = {0xB7u, 1u, op, status, profile, next_part};
     for (uint8_t i = 0; i < 4u; ++i)
         out[6u + i] = (uint8_t)(token >> (8u * i));
-    webusb_send_bulk(out, sizeof(out));
+    (void)webusb_send_bulk_session(session, out, sizeof(out));
+}
+
+static bool _profiles_restore_session_matches(webusb_session_s session)
+{
+    return webusb_session_current(session) &&
+        _profiles_restore.session.generation == session.generation &&
+        _profiles_restore.session.sink == session.sink;
 }
 
 static bool _profiles_restore_current(uint8_t profile, uint32_t *crc,
@@ -468,7 +473,12 @@ static void _profiles_restore_task(void)
 {
     const uint8_t profile = _profiles_restore.profile;
     const uint32_t token = _profiles_restore.token;
-    const webusb_sink_s *sink = _profiles_restore.sink;
+    const webusb_session_s session = _profiles_restore.session;
+    if (!_profiles_restore_session_matches(session))
+    {
+        _profiles_restore.state = RESTORE_IDLE;
+        return;
+    }
     uint32_t crc = 0;
     const uint8_t *current = NULL;
     uint8_t status = 0;
@@ -482,7 +492,8 @@ static void _profiles_restore_task(void)
         const record_hal_part_s part = {
             .data = &_profiles_restore.staged, .len = sizeof(profile_s),
         };
-        if (!record_hal_write((uint16_t)(PROFILES_RECORD_FIRST + profile), &part, 1u) ||
+        if (!_profiles_restore_session_matches(session) ||
+            !record_hal_write((uint16_t)(PROFILES_RECORD_FIRST + profile), &part, 1u) ||
             !_profiles_restore_current(profile, &crc, &current) ||
             crc != _profiles_restore.new_crc ||
             memcmp(current, &_profiles_restore.staged, sizeof(profile_s)) != 0)
@@ -491,7 +502,7 @@ static void _profiles_restore_task(void)
     if (!status)
         memcpy(_profiles_names[profile], _profiles_restore.staged.name, PROFILES_NAME_LEN);
     _profiles_restore.state = RESTORE_IDLE;
-    _profiles_restore_reply(2u, status, profile, 0u, token, sink);
+    _profiles_restore_reply(2u, status, profile, 0u, token, session);
 }
 #endif
 
@@ -691,7 +702,7 @@ bool profiles_save_with_reply(void)
     if (!profiles_save())
         return false;
 
-    _profiles_save_sink = webusb_get_sink();
+    _profiles_save_session = webusb_session_capture();
     _profiles_save_reply_pending = true;
     return true;
 }
@@ -702,8 +713,8 @@ static void _profiles_answer_save(bool done)
         return;
 
     _profiles_save_reply_pending = false;
-    if (_profiles_save_sink == webusb_get_sink())
-        webusb_command_confirm_cb(CFG_BLOCK_GAMEPAD, GAMEPAD_CMD_SAVE_ALL, done, NULL, 0);
+    webusb_command_confirm_cb_session(_profiles_save_session, CFG_BLOCK_GAMEPAD,
+                                      GAMEPAD_CMD_SAVE_ALL, done, NULL, 0);
 }
 
 void profiles_task(uint64_t now_us)
@@ -725,7 +736,8 @@ void profiles_task(uint64_t now_us)
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
     ++_profiles_restore_tick;
     if (_profiles_restore.state != RESTORE_IDLE &&
-        (int32_t)(_profiles_restore_tick - _profiles_restore.expires) >= 0)
+        (!_profiles_restore_session_matches(_profiles_restore.session) ||
+         (int32_t)(_profiles_restore_tick - _profiles_restore.expires) >= 0))
         _profiles_restore.state = RESTORE_IDLE;
 #endif
     if (!_profiles_ready || (_profiles_tries >= PROFILES_WRITE_TRIES))
@@ -745,7 +757,7 @@ void profiles_task(uint64_t now_us)
         if (_profiles_restore.state == RESTORE_QUEUED)
         {
             _profiles_restore_reply(2u, 5u, _profiles_restore.profile, 0u,
-                                    _profiles_restore.token, _profiles_restore.sink);
+                                    _profiles_restore.token, _profiles_restore.session);
             _profiles_restore.state = RESTORE_IDLE;
         }
 #endif
@@ -1000,7 +1012,12 @@ void profiles_restore_webusb(const uint8_t *data, uint32_t size)
     const uint8_t op = data[2];
     const uint8_t profile = data[3];
     const uint32_t token = _profiles_restore_u32(&data[4]);
-    const webusb_sink_s *sink = webusb_get_sink();
+    const webusb_session_s session = webusb_session_capture();
+    if (!webusb_session_current(session))
+        return;
+    if (_profiles_restore.state != RESTORE_IDLE &&
+        !_profiles_restore_session_matches(_profiles_restore.session))
+        _profiles_restore.state = RESTORE_IDLE;
     uint8_t status = 1u; // Invalid request or unavailable record.
     uint8_t next_part = 0u;
 
@@ -1024,7 +1041,7 @@ void profiles_restore_webusb(const uint8_t *data, uint32_t size)
             _profiles_restore.old_crc = crc;
             _profiles_restore.new_crc = _profiles_restore_u32(&data[14]);
             _profiles_restore.next_part = 0u;
-            _profiles_restore.sink = sink;
+            _profiles_restore.session = session;
             _profiles_restore.expires = _profiles_restore_tick + PROFILES_RESTORE_TTL_TICKS;
             status = 0u;
         }
@@ -1032,7 +1049,7 @@ void profiles_restore_webusb(const uint8_t *data, uint32_t size)
     else if (op == 1u && size >= 11u && size <= 42u &&
              _profiles_restore.state == RESTORE_RECEIVING &&
              _profiles_restore.profile == profile && _profiles_restore.token == token &&
-             _profiles_restore.sink == sink)
+             _profiles_restore_session_matches(session))
     {
         const uint8_t part = data[8];
         const uint32_t offset = (uint32_t)part * 32u;
@@ -1054,7 +1071,7 @@ void profiles_restore_webusb(const uint8_t *data, uint32_t size)
     else if (op == 2u && size == 8u &&
              _profiles_restore.state == RESTORE_RECEIVING &&
              _profiles_restore.profile == profile && _profiles_restore.token == token &&
-             _profiles_restore.sink == sink)
+             _profiles_restore_session_matches(session))
     {
         if ((uint32_t)_profiles_restore.next_part * 32u < sizeof(profile_s))
             status = 3u;
@@ -1071,11 +1088,11 @@ void profiles_restore_webusb(const uint8_t *data, uint32_t size)
     else if (op == 3u && size == 8u &&
              _profiles_restore.state != RESTORE_IDLE &&
              _profiles_restore.profile == profile && _profiles_restore.token == token &&
-             _profiles_restore.sink == sink)
+             _profiles_restore_session_matches(session))
     {
         _profiles_restore.state = RESTORE_IDLE;
         status = 0u;
     }
-    _profiles_restore_reply(op, status, profile, next_part, token, sink);
+    _profiles_restore_reply(op, status, profile, next_part, token, session);
 }
 #endif

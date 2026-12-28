@@ -325,7 +325,8 @@ void webusb_send_rawinput(uint64_t timestamp)
     }
 }
 
-void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success, uint8_t *data, uint32_t size)
+void webusb_command_confirm_cb_session(webusb_session_s session, uint8_t config_block,
+                                       uint8_t cmd, bool success, uint8_t *data, uint32_t size)
 {
     uint8_t cmd_confirm_buffer[64] = {0x00};
     if (size > sizeof(cmd_confirm_buffer) - 4 || (size && !data))
@@ -339,7 +340,14 @@ void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success, 
     if(data) 
         memcpy(&cmd_confirm_buffer[4], data, size);
 
-    webusb_send_bulk(cmd_confirm_buffer, 4+size);
+    (void)webusb_send_bulk_session(session, cmd_confirm_buffer, 4+size);
+}
+
+void webusb_command_confirm_cb(uint8_t config_block, uint8_t cmd, bool success,
+                               uint8_t *data, uint32_t size)
+{
+    webusb_command_confirm_cb_session(webusb_session_capture(), config_block,
+                                      cmd, success, data, size);
 }
 
 // The app keeps the blocks it read before and reads again only those whose CRC32 changed. Two
