@@ -66,6 +66,11 @@ void webusb_command_handler(uint8_t *data, uint32_t size);
 // packet if that link no longer owns replies; NULL denotes the USB endpoint.
 bool webusb_command_handler_owned(const webusb_sink_s *source_sink,
                                   uint8_t *data, uint32_t size);
+// Queued transports capture this ticket when they receive a packet, then
+// supply the same ticket at dispatch. Reclaiming the same sink invalidates
+// commands from its previous link.
+bool webusb_command_handler_session(webusb_session_s source,
+                                    uint8_t *data, uint32_t size);
 void webusb_send_rawinput(uint64_t timestamp);
 
 #endif

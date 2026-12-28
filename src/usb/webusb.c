@@ -421,12 +421,12 @@ static void _webusb_send_fingerprints(void)
     }
 }
 
-bool webusb_command_handler_owned(const webusb_sink_s *source_sink,
-                                  uint8_t *data, uint32_t size)
+bool webusb_command_handler_session(webusb_session_s source,
+                                    uint8_t *data, uint32_t size)
 {
     // A queued command from a disconnected radio or an active USB endpoint
     // must not run through another session's global reply sink.
-    if (source_sink != webusb_get_sink() || !data || size == 0)
+    if (!webusb_session_current(source) || !data || size == 0)
         return false;
 
     // The app's motion view wants standard IMU data. Through the dongle or BLE a game may be using
@@ -570,6 +570,14 @@ bool webusb_command_handler_owned(const webusb_sink_s *source_sink,
         break;
     }
     return true;
+}
+
+bool webusb_command_handler_owned(const webusb_sink_s *source_sink,
+                                  uint8_t *data, uint32_t size)
+{
+    if (source_sink != webusb_get_sink())
+        return false;
+    return webusb_command_handler_session(webusb_session_capture(), data, size);
 }
 
 void webusb_command_handler(uint8_t *data, uint32_t size)

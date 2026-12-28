@@ -127,6 +127,7 @@ typedef struct
 {
     uint8_t len;
     uint8_t data[64];
+    webusb_session_s session;
 } ble_cfg_rx_s;
 
 static const char *_ble_cfg_name = "HOJA";
@@ -803,6 +804,9 @@ static uint8_t _ble_cfg_rx_write(uint16_t conn, uint16_t attr_handle, const flos
         {
             if (!_ble_cfg_allowed)
                 return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
+            const webusb_session_s session = webusb_session_capture();
+            if (!webusb_session_current(session) || session.sink != &_ble_cfg_sink)
+                return FLOSS_ATT_ERR_WRITE_NOT_PERMITTED;
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
             // The newer owner extensions are USB-only until the secure
             // service has its own bounded reply and authorization path.
@@ -815,6 +819,7 @@ static uint8_t _ble_cfg_rx_write(uint16_t conn, uint16_t attr_handle, const flos
                 return FLOSS_ATT_ERR_INSUFFICIENT_RESOURCES;
             _ble_cfg_rx[_ble_cfg_rx_head].len = (uint8_t)(len - 1u);
             memcpy(_ble_cfg_rx[_ble_cfg_rx_head].data, &data[1], len - 1u);
+            _ble_cfg_rx[_ble_cfg_rx_head].session = session;
             _ble_cfg_rx_head = next;
             return 0;
         }
@@ -1447,6 +1452,16 @@ static bool _ble_cfg_legacy_chord(const mapper_input_s *input)
     return chord;
 }
 
+static void _ble_cfg_dispatch_queued(void)
+{
+    while (_ble_cfg_rx_tail != _ble_cfg_rx_head)
+    {
+        ble_cfg_rx_s *rx = &_ble_cfg_rx[_ble_cfg_rx_tail];
+        (void)webusb_command_handler_session(rx->session, rx->data, rx->len);
+        _ble_cfg_rx_tail = (uint8_t)((_ble_cfg_rx_tail + 1u) % BLE_CFG_RX_LEN);
+    }
+}
+
 void ble_config_task(uint64_t now_us)
 {
     _ble_cfg_send_queued();
@@ -1507,12 +1522,7 @@ void ble_config_task(uint64_t now_us)
     if (!_ble_cfg_allowed)
         return;
 
-    while (_ble_cfg_rx_tail != _ble_cfg_rx_head)
-    {
-        ble_cfg_rx_s *rx = &_ble_cfg_rx[_ble_cfg_rx_tail];
-        webusb_command_handler_owned(&_ble_cfg_sink, rx->data, rx->len);
-        _ble_cfg_rx_tail = (uint8_t)((_ble_cfg_rx_tail + 1u) % BLE_CFG_RX_LEN);
-    }
+    _ble_cfg_dispatch_queued();
     webusb_send_rawinput(now_us);
 }
 

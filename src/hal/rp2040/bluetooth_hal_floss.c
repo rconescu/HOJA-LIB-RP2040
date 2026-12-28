@@ -2040,8 +2040,10 @@ typedef struct
 {
     uint16_t len;
     uint8_t data[64];
+    webusb_session_s session;
 } bt_hal_dongle_config_rx_s;
 
+static const webusb_sink_s _bt_hal_dongle_webusb_sink;
 static bt_hal_dongle_config_rx_s _dongle_config_rx[BT_HAL_DONGLE_CONFIG_RX_LEN];
 static uint8_t _dongle_config_rx_head = 0;
 static uint8_t _dongle_config_rx_tail = 0;
@@ -2176,11 +2178,16 @@ void dongle_api_gamepad_hook_set_rumble(uint8_t left, uint8_t right, uint8_t lef
 
 void dongle_api_gamepad_hook_config_rx(const uint8_t data[64], uint16_t len)
 {
+    const webusb_session_s session = webusb_session_capture();
+    if (!webusb_session_current(session) ||
+        session.sink != &_bt_hal_dongle_webusb_sink)
+        return;
     uint8_t next = (uint8_t)((_dongle_config_rx_head + 1u) % BT_HAL_DONGLE_CONFIG_RX_LEN);
     if (next == _dongle_config_rx_tail || len == 0 || len > 64)
         return;
     _dongle_config_rx[_dongle_config_rx_head].len = len;
     memcpy(_dongle_config_rx[_dongle_config_rx_head].data, data, len);
+    _dongle_config_rx[_dongle_config_rx_head].session = session;
     _dongle_config_rx_head = next;
 }
 
@@ -2188,10 +2195,15 @@ void dongle_api_gamepad_hook_config_rx(const uint8_t data[64], uint16_t len)
 // commands, so a command sent before it still runs first and one sent after starts the stream again
 void dongle_api_gamepad_hook_app_unread(void)
 {
+    const webusb_session_s session = webusb_session_capture();
+    if (!webusb_session_current(session) ||
+        session.sink != &_bt_hal_dongle_webusb_sink)
+        return;
     uint8_t next = (uint8_t)((_dongle_config_rx_head + 1u) % BT_HAL_DONGLE_CONFIG_RX_LEN);
     if (next == _dongle_config_rx_tail)
         return;
     _dongle_config_rx[_dongle_config_rx_head].len = 0;
+    _dongle_config_rx[_dongle_config_rx_head].session = session;
     _dongle_config_rx_head = next;
 }
 
@@ -2462,9 +2474,8 @@ static void _bt_hal_dongle_task(uint64_t timestamp)
     {
         bt_hal_dongle_config_rx_s *rx = &_dongle_config_rx[_dongle_config_rx_tail];
         if (rx->len)
-            webusb_command_handler_owned(&_bt_hal_dongle_webusb_sink,
-                                         rx->data, rx->len);
-        else
+            (void)webusb_command_handler_session(rx->session, rx->data, rx->len);
+        else if (webusb_session_current(rx->session))
             webusb_stream_stop();
         _dongle_config_rx_tail = (uint8_t)((_dongle_config_rx_tail + 1u) % BT_HAL_DONGLE_CONFIG_RX_LEN);
     }
