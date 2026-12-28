@@ -285,6 +285,12 @@ static void _webusb_send_deferred(void)
             // Use the captured sink, not the global pointer: a handoff after
             // the check must not route an old reply into the new transport.
             const webusb_sink_s *sink = session.sink ? session.sink : &_webusb_usb_sink;
+#if defined(HOJA_WEBUSB_TEST) && HOJA_WEBUSB_TEST
+            extern void webusb_test_before_deferred_send(void);
+            webusb_test_before_deferred_send();
+#endif
+            if (!webusb_session_current(session))
+                continue;
             bool sent = sink->send_session ?
                 sink->send_session(session, data, size) : sink->send(data, size);
             if (!sent && webusb_session_current(session))
@@ -312,6 +318,11 @@ bool webusb_send_bulk_session(webusb_session_s session,
     extern void webusb_test_before_direct_send(void);
     webusb_test_before_direct_send();
 #endif
+    // A transport may claim the sink while the sender is preparing the
+    // packet. In particular, the USB sink has no session-aware callback.
+    // Do not submit a reply that became stale before this final call.
+    if (!webusb_session_current(session))
+        return false;
     bool sent = sink->send_session ?
         sink->send_session(session, data, size) : sink->send(data, size);
     if (!sent)
