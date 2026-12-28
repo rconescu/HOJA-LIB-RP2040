@@ -208,6 +208,7 @@ void settings_auto_order_defaults(void)
 void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm_t cb,
                              webusb_session_s session)
 {
+    if (!webusb_session_current(session)) return;
     // CFG_BLOCK_GAMEPAD
     switch(command)
     {
@@ -219,10 +220,10 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
             battery_get_status(&power);
             if (webusb_get_sink() && !power.plugged)
             {
-                cb(CFG_BLOCK_GAMEPAD, command, false, NULL, 0);
+                webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, false, NULL, 0);
                 break;
             }
-            sys_hal_bootloader();
+            if (webusb_session_current(session)) sys_hal_bootloader();
         }
         break;
 
@@ -234,10 +235,10 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
             battery_get_status(&power);
             if (webusb_get_sink() && !power.plugged)
             {
-                cb(CFG_BLOCK_GAMEPAD, command, false, NULL, 0);
+                webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, false, NULL, 0);
                 break;
             }
-            sys_hal_rom_bootloader();
+            if (webusb_session_current(session)) sys_hal_rom_bootloader();
         }
         break;
 
@@ -257,25 +258,31 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
                 .gamepad_pair = given && (arg & REBOOT_ARG_PAIR),
                 .gamepad_method = dongle ? (uint8_t)GAMEPAD_METHOD_DONGLE : (uint8_t)GAMEPAD_METHOD_BLUETOOTH,
             };
-            boot_set_memory(&mem);
-            sys_hal_reboot();
+            if (webusb_session_current(session))
+            {
+                boot_set_memory(&mem);
+                sys_hal_reboot();
+            }
         }
         break;
 
         // On USB, another mode now, in place (see hoja_request_usb_mode)
         case GAMEPAD_CMD_USB_MODE:
-            cb(CFG_BLOCK_GAMEPAD, command, hoja_request_usb_mode((core_reportformat_t)arg), NULL, 0);
+            if (!webusb_session_current(session)) return;
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, hoja_request_usb_mode((core_reportformat_t)arg), NULL, 0);
             break;
 
         // The app's quick settings: RAM only, the hold is released when the app leaves
         case GAMEPAD_CMD_HOLD_INPUTS:
+            if (!webusb_session_current(session)) return;
             mapper_hold_game_inputs(arg == 1);
-            cb(CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
             break;
 
         case GAMEPAD_CMD_TOURNEY:
+            if (!webusb_session_current(session)) return;
             macro_tourney_set(arg == 1);
-            cb(CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, true, NULL, 0);
             break;
 
         case GAMEPAD_CMD_STATUS:
@@ -302,15 +309,16 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
                 (uint8_t)(rate & 0xFF),
                 (uint8_t)(rate >> 8),
             };
-            cb(CFG_BLOCK_GAMEPAD, command, true, status, sizeof(status));
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, true, status, sizeof(status));
         }
         break;
 
         case GAMEPAD_CMD_FORGET_HOST:
         {
+            if (!webusb_session_current(session)) return;
             const bool ok = (arg == FORGET_HOST_DONGLE) ? transport_dongle_forget()
                                                         : transport_bt_forget_host((core_reportformat_t)arg);
-            cb(CFG_BLOCK_GAMEPAD, command, ok, NULL, 0);
+            webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, ok, NULL, 0);
         }
         break;
 
@@ -322,7 +330,7 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
             if (core_current_params()->transport_type == GAMEPAD_TRANSPORT_DONGLE ||
                 (webusb_get_sink() && !power.plugged))
             {
-                cb(CFG_BLOCK_GAMEPAD, command, false, NULL, 0);
+                webusb_command_confirm_owned(cb, session, CFG_BLOCK_GAMEPAD, command, false, NULL, 0);
                 break;
             }
 
@@ -333,8 +341,11 @@ void _gamepad_config_command(uint8_t command, uint8_t arg, webreport_cmd_confirm
             // like GAMEPAD_CMD_RESET_TO_BOOTLOADER; the watchdog reboot preserves
             // the boot-memory scratch register, so we come up in ALTFLASH.
             boot_memory_s mem = {.baseband_update = true};
-            boot_set_memory(&mem);
-            sys_hal_reboot();
+            if (webusb_session_current(session))
+            {
+                boot_set_memory(&mem);
+                sys_hal_reboot();
+            }
         }
         break;
 
