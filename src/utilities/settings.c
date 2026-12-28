@@ -434,6 +434,15 @@ void settings_reinit_block(cfg_block_t block)
 
 void settings_write_config_block(cfg_block_t block, const uint8_t *data, uint32_t size)
 {
+    settings_write_config_block_session(block, data, size,
+                                        webusb_session_capture());
+}
+
+void settings_write_config_block_session(cfg_block_t block, const uint8_t *data,
+                                         uint32_t size, webusb_session_s session)
+{
+    if (!webusb_session_current(session))
+        return;
     if (size < BLOCK_CHUNK_BEGIN_IDX)
         return;
 
@@ -446,7 +455,7 @@ void settings_write_config_block(cfg_block_t block, const uint8_t *data, uint32_
     const uint8_t write_idx = data[BLOCK_CHUNK_PART_IDX];
     if (write_idx == 0xFF)
     {
-        if (write_size == 0)
+        if (write_size == 0 && webusb_session_current(session))
             settings_reinit_block(block);
         return;
     }
@@ -457,6 +466,8 @@ void settings_write_config_block(cfg_block_t block, const uint8_t *data, uint32_
         offset >= block_size || write_size > block_size - offset)
         return;
 
+    if (!webusb_session_current(session))
+        return;
     memcpy(destination + offset, data + BLOCK_CHUNK_BEGIN_IDX, write_size);
     if (block == CFG_BLOCK_INPUT)
         anm_authentic_refresh();

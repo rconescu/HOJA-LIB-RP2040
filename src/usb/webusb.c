@@ -573,7 +573,7 @@ bool webusb_command_handler_session(webusb_session_s source,
 
         case WEBUSB_ID_WRITE_CONFIG_BLOCK:
             if (size >= 4)
-                settings_write_config_block(data[1], data, size);
+                settings_write_config_block_session(data[1], data, size, source);
         break;
 
         case WEBUSB_ID_READ_STATIC_BLOCK:
