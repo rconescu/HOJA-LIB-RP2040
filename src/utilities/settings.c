@@ -385,11 +385,11 @@ void settings_config_command_session(cfg_block_t block, uint8_t command, uint8_t
         break;
 
         case CFG_BLOCK_IMU:
-            imu_config_cmd(command, webusb_command_confirm_cb);
+            imu_config_cmd_session(command, webusb_command_confirm_cb, session);
         break;
 
         case CFG_BLOCK_HAPTIC:
-            haptic_config_cmd(command, webusb_command_confirm_cb);
+            haptic_config_cmd_session(command, webusb_command_confirm_cb, session);
         break;
 
         case CFG_BLOCK_USER:

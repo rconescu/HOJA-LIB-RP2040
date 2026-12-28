@@ -22,6 +22,13 @@ static webusb_session_s _test_reply_session;
 
 void haptic_config_cmd(haptic_cmd_t cmd, webreport_cmd_confirm_t cb)
 {
+    haptic_config_cmd_session(cmd, cb, webusb_session_capture());
+}
+
+void haptic_config_cmd_session(haptic_cmd_t cmd, webreport_cmd_confirm_t cb,
+                               webusb_session_s session)
+{
+    if (!webusb_session_current(session)) return;
     switch(cmd)
     {
         default:
@@ -31,7 +38,7 @@ void haptic_config_cmd(haptic_cmd_t cmd, webreport_cmd_confirm_t cb)
         _haptic_test_remaining = (1000000) / 8000;
         _test_cb = cb;
         if (cb == webusb_command_confirm_cb)
-            _test_reply_session = webusb_session_capture();
+            _test_reply_session = session;
         break;
     }
 }

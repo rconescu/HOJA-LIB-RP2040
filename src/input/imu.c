@@ -883,6 +883,13 @@ static void _imu_calibrate_start(void)
 // IMU module command handler
 void imu_config_cmd(imu_cmd_t cmd, webreport_cmd_confirm_t cb)
 {
+  imu_config_cmd_session(cmd, cb, webusb_session_capture());
+}
+
+void imu_config_cmd_session(imu_cmd_t cmd, webreport_cmd_confirm_t cb,
+                            webusb_session_s session)
+{
+  if (!webusb_session_current(session)) return;
   switch (cmd)
   {
   default:
@@ -893,7 +900,7 @@ void imu_config_cmd(imu_cmd_t cmd, webreport_cmd_confirm_t cb)
     _command = cmd;
     _calibrate_done_cb = cb;
     if (cb == webusb_command_confirm_cb)
-      _calibrate_reply_session = webusb_session_capture();
+      _calibrate_reply_session = session;
     _imu_calibrate_start();
     // We don't send a callback until the calibration is done.
     break;

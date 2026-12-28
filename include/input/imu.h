@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 #include "settings_shared_types.h"
+#include "usb/webusb.h"
 #include "input_shared_types.h"
 #include "hoja_shared_types.h"
 
@@ -72,6 +73,8 @@ bool imu_init(void);
 void imu_set_read_mode(imu_mode_t mode);
 
 void imu_config_cmd(imu_cmd_t cmd, webreport_cmd_confirm_t cb);
+void imu_config_cmd_session(imu_cmd_t cmd, webreport_cmd_confirm_t cb,
+                            webusb_session_s session);
 
 void imu_forced_task_quaternion(uint64_t now_us);
 void imu_forced_task_standard(uint64_t now_us);
