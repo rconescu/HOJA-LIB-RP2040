@@ -256,6 +256,13 @@ static const webusb_sink_s _secure_webusb_sink = {
     .ready = _secure_sink_ready,
 };
 
+static void _secure_release_sink(void)
+{
+    if (webusb_set_sink_if_session(_secure_webusb_session, NULL))
+        webusb_stream_stop();
+    _secure_webusb_session = (webusb_session_s){0};
+}
+
 static void _secure_command_fail(uint8_t status)
 {
     _secure_reply[GCU_SECURE_FRAME_HEADER] = status;
@@ -1298,8 +1305,7 @@ static void _secure_exit(bool disconnect_link)
     _secure_mode_since = 0;
     _ble_cfg_beacon_until = 0;
     _secure_reply_clear();
-    (void)webusb_set_sink_if_session(_secure_webusb_session, NULL);
-    _secure_webusb_session = (webusb_session_s){0};
+    _secure_release_sink();
     _secure_webusb_fenced = false;
     gcu_secure_channel_close(&_secure_channel);
     gcu_hci_nonce_cancel(&_secure_nonce);
@@ -1335,8 +1341,7 @@ static void _secure_smp_event(const floss_smp_evt_t *evt, void *user)
         _secure_bond_confirmed = false;
         gcu_secure_channel_close(&_secure_channel);
         _secure_reply_clear();
-        (void)webusb_set_sink_if_session(_secure_webusb_session, NULL);
-        _secure_webusb_session = (webusb_session_s){0};
+        _secure_release_sink();
     }
     else if (evt->type == FLOSS_SMP_EVT_PAIRING_FAILED)
     {
@@ -1547,8 +1552,7 @@ void ble_config_setup(const char *name, bool slow_beacon)
 #if defined(HOJA_GCU_R4K_SECURE_BLE_CONFIG) && HOJA_GCU_R4K_SECURE_BLE_CONFIG
     // floss_init discarded the prior stack's command queue. Reset local mode
     // state without restoring a policy snapshot from that older stack.
-    (void)webusb_set_sink_if_session(_secure_webusb_session, NULL);
-    _secure_webusb_session = (webusb_session_s){0};
+    _secure_release_sink();
     _secure_webusb_fenced = false;
     _secure_mode = false;
     _secure_smp_saved = false;
