@@ -322,6 +322,10 @@ static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
     case 0xB5u: return true;
 #endif
 #if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
+    // Reuse the manufacturer INFO reply for a fresh active-profile index.
+    // Admit only index zero and the read-only operation, never SWITCH/RENAME/COPY.
+    case WEBUSB_ID_PROFILE:
+        return size == 3u && packet[1] == 0u && packet[2] == 0u;
     case 0xB6u:
         return size == 4u && packet[1] == 1u && packet[2] < 4u;
 #endif
