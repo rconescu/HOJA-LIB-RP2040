@@ -1,5 +1,6 @@
 #include "utilities/tasks.h"
 #include "hal/sys_hal.h"
+#include <stdatomic.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -18,8 +19,11 @@
 #define TASKS_DEADLINE_MARGIN_US 50
 #define TASKS_DEADLINE_STALE_US  2000
 
-volatile bool _tasks_sent_isr_signal = false; 
-volatile bool _tasks_frame_isr_signal = false;
+// These flags cross interrupt and task contexts (and on RP2040, cores). They
+// carry no payload, so relaxed ordering is sufficient; the exchange prevents
+// an event arriving during cycle reset from being erased by a later clear.
+static atomic_bool _tasks_sent_isr_signal = false;
+static atomic_bool _tasks_frame_isr_signal = false;
 volatile bool _tasks_shutdown_lock = false;
 
 typedef enum
@@ -376,7 +380,7 @@ uint32_t tasks_sent_count(void)
 void tasks_mark_sent_isr(void)
 {
     tasks_report_count++;
-    _tasks_sent_isr_signal = true;
+    atomic_store_explicit(&_tasks_sent_isr_signal, true, memory_order_relaxed);
 }
 
 // A report's input is due (the USB frame that sends, the dongle link ahead of a build, a console
@@ -384,7 +388,7 @@ void tasks_mark_sent_isr(void)
 // cycle for fresh input, unless the current one is still running. Safe from an interrupt.
 void tasks_mark_frame_isr(void)
 {
-    _tasks_frame_isr_signal = true;
+    atomic_store_explicit(&_tasks_frame_isr_signal, true, memory_order_relaxed);
 }
 
 // A transport whose cycles start on frames (tasks_mark_frame_isr): the send only counts. Starting
@@ -412,17 +416,19 @@ void tasks_run(void)
 
     _tasks_check_deadline();
 
-    if(_tasks_sent_isr_signal)
+    // The common no-event pass only reads a byte. RP2040 implements atomic
+    // exchange with a hardware spinlock, so claim only a signal we observed.
+    if(atomic_load_explicit(&_tasks_sent_isr_signal, memory_order_relaxed) &&
+       atomic_exchange_explicit(&_tasks_sent_isr_signal, false, memory_order_relaxed))
     {
         _tasks_reset_sm();
-        _tasks_sent_isr_signal = false;
     }
 
     // Restarting a cycle that hasn't finished would hold its report back another frame, and
     // once a cycle takes longer than a frame no report would ever go out
-    if(_tasks_frame_isr_signal)
+    if(atomic_load_explicit(&_tasks_frame_isr_signal, memory_order_relaxed) &&
+       atomic_exchange_explicit(&_tasks_frame_isr_signal, false, memory_order_relaxed))
     {
-        _tasks_frame_isr_signal = false;
         if(tasks_get_required_done())
             _tasks_reset_sm();
     }
