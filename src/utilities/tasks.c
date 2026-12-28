@@ -312,13 +312,14 @@ static void _tasks_check_deadline(void)
     }
 }
 
-static void _task_try_add(task_s *task_list[TASKS_MAX_COUNT], uint8_t *task_count, task_s *task)
+static bool _task_try_add(task_s *task_list[TASKS_MAX_COUNT], uint8_t *task_count, task_s *task)
 {
-    if(*task_count >= TASKS_MAX_COUNT) return;
+    if(*task_count >= TASKS_MAX_COUNT) return false;
 
     task_list[*task_count] = task;
     task->max_runtime_us = TASKS_DEFAULT_RUNTIME_US;
     (*task_count)++;
+    return true;
 }
 
 static uint32_t _tasks_alloc_done_flag(task_s *task)
@@ -339,16 +340,16 @@ void tasks_register(task_s *task)
 
     if(task->type_mask & TASK_TYPE_REQUIRED)
     {
-        _tasks_alloc_done_flag(task);
-        _task_try_add(_tasks_sm.required, &_tasks_sm.required_count, task);
+        if (_task_try_add(_tasks_sm.required, &_tasks_sm.required_count, task))
+            _tasks_alloc_done_flag(task);
     }
 
     if(task->type_mask & TASK_TYPE_MOTION)
     {
         // Motion guaranteed reads participate in the packet-gating flag set so
         // the outbound report waits for at least one fresh sample per cycle.
-        _tasks_alloc_done_flag(task);
-        _task_try_add(_tasks_sm.motion, &_tasks_sm.motion_count, task);
+        if (_task_try_add(_tasks_sm.motion, &_tasks_sm.motion_count, task))
+            _tasks_alloc_done_flag(task);
     }
 
     if(task->type_mask & TASK_TYPE_RECURRING)
