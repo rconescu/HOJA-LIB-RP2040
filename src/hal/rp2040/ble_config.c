@@ -332,6 +332,13 @@ static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
     case 0xB6u:
         return size == 4u && packet[1] == 1u && packet[2] < 4u;
 #endif
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    case WEBUSB_ID_GCU_STARTUP_PROFILES:
+        return packet[1] == 1u && ((size == 3u && packet[2] == 0u) ||
+                                   (size == 7u && packet[2] == 1u &&
+                                    (packet[3] & 0xf0u) == 0u &&
+                                    (packet[5] & 0xf0u) == 0u));
+#endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE && \
     defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
     case 0xB7u:

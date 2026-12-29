@@ -49,6 +49,10 @@ set(HOJA_COMMON_SOURCES
   ${TRANSPORTS_C}
 )
 
+if(HOJA_GCU_R4K_STARTUP_PROFILES)
+  list(APPEND HOJA_COMMON_SOURCES ${HOJA_LIB_ROOT}/src/utilities/startup_profiles.c)
+endif()
+
 if(HOJA_GCU_R4K_TURBO)
   list(APPEND HOJA_COMMON_SOURCES
     ${HOJA_LIB_ROOT}/src/input/turbo.c

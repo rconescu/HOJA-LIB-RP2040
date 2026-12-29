@@ -24,6 +24,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "usb/webusb.h"
+#include "utilities/startup_profiles.h"
 
 #define PROFILES_COUNT    4u
 #define PROFILES_NAME_LEN 24u
@@ -45,6 +46,14 @@ void profiles_init(void);
 
 // The current settings profile, for optional per-profile features.
 uint8_t profiles_active_index(void);
+
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+// Capture + one D-pad direction at boot. The recovery, pairing and manual mode
+// combinations take precedence; a missing saved profile leaves boot unchanged.
+bool profiles_startup_select(uint8_t directions, bool capture, bool reserved_modifier);
+void profiles_startup_webusb_session(const uint8_t *data, uint32_t size,
+                                     webusb_session_s session);
+#endif
 
 // Optional GCU handoff from a confirmed Classic connection. The callback never
 // writes flash or changes live settings; profiles_task applies the request.

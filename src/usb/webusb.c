@@ -610,6 +610,12 @@ bool webusb_command_handler_session(webusb_session_s source,
             profiles_webusb_session(data, size, source);
         break;
 
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        case WEBUSB_ID_GCU_STARTUP_PROFILES:
+            profiles_startup_webusb_session(data, size, source);
+        break;
+#endif
+
 #if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY
         case WEBUSB_ID_GCU_RGB_TELEMETRY:
         {

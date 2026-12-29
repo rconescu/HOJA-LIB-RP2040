@@ -127,11 +127,20 @@ _Static_assert(sizeof(profile_s) <= 255u * 32u, "profile restore part index over
 #endif
 _Static_assert(sizeof(profiles_global_head_s) + sizeof(settings_live_s) <= RECORD_HAL_PAYLOAD_MAX_LEN,
                "the global settings fill more than their record");
+_Static_assert(sizeof(startup_profiles_config_s) == 3u, "startup chord header must remain three bytes");
 
 static bool _profiles_ready = false;
 static bool _profiles_save_reply_pending;
 static webusb_session_s _profiles_save_session;
 static uint8_t _profiles_active = 0;
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+static startup_profiles_config_s _profiles_startup_config;
+// A startup chord selects this boot's live profile, not the saved manual
+// default. Writing its chord table must not silently make that choice durable.
+static uint8_t _profiles_startup_durable_active;
+static bool _profiles_startup_pending;
+static webusb_session_s _profiles_startup_session;
+#endif
 static uint8_t _profiles_names[PROFILES_COUNT][PROFILES_NAME_LEN];
 static uint8_t _profiles_dirty_mask = 0; // Profiles to store from the live settings (bit per profile)
 static bool _profiles_global_dirty = false;
@@ -245,7 +254,11 @@ static bool _profiles_write(uint8_t profile, const uint8_t *name, uint8_t source
 
 static bool _profiles_write_global(void)
 {
-    const profiles_global_head_s head = {.active = _profiles_active};
+    profiles_global_head_s head = {.active = _profiles_active};
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    head.active = _profiles_startup_durable_active;
+    memcpy(head.reserved, &_profiles_startup_config, sizeof(_profiles_startup_config));
+#endif
     const record_hal_part_s parts[] = {
         {.data = &head, .len = sizeof(head)},
         {.data = &live_settings, .len = sizeof(settings_live_s)},
@@ -336,6 +349,10 @@ static void _profiles_answer(bool done)
 // The app's request, set to run from the task. False when it can't be done.
 static bool _profiles_request_set(profiles_op_t op, uint8_t profile, const uint8_t *data, uint32_t size)
 {
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    if (_profiles_startup_pending)
+        return false;
+#endif
     profiles_request_s *r = &_profiles_request;
     *r = (profiles_request_s){.op = op, .profile = profile, .source = profile};
     memcpy(r->name, _profiles_names[profile], PROFILES_NAME_LEN);
@@ -405,6 +422,9 @@ static bool _profiles_request_apply(void)
         _profiles_active = r->profile;
         if (!r->automatic)
         {
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+            _profiles_startup_durable_active = r->profile;
+#endif
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
             atomic_store_explicit(&_profiles_manual_active, r->profile, memory_order_release);
 #endif
@@ -551,6 +571,10 @@ static bool _profiles_write_upgraded(uint8_t profile)
 
 void profiles_init(void)
 {
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    _profiles_startup_config = (startup_profiles_config_s){0};
+    _profiles_startup_pending = false;
+#endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
     memset(&_profiles_restore, 0, sizeof(_profiles_restore));
     _profiles_restore_tick = 0;
@@ -576,12 +600,23 @@ void profiles_init(void)
     {
         const profiles_global_head_s *head = (const profiles_global_head_s *)global;
         _profiles_active = (head->active < PROFILES_COUNT) ? head->active : 0;
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        _profiles_startup_durable_active = _profiles_active;
+#endif
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        memcpy(&_profiles_startup_config, head->reserved, sizeof(_profiles_startup_config));
+        if (!startup_profiles_valid(_profiles_startup_config))
+            _profiles_startup_config = (startup_profiles_config_s){0};
+#endif
         memcpy(&live_settings, &global[sizeof(profiles_global_head_s)], sizeof(settings_live_s));
     }
     else
     {
         // No global record (the first boot with profiles): the settings page as it was becomes it
         _profiles_active = 0;
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        _profiles_startup_durable_active = 0u;
+#endif
         _profiles_global_dirty = true;
     }
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
@@ -607,10 +642,105 @@ void profiles_init(void)
     _profiles_upgrade_imu();
 }
 
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+bool profiles_startup_select(uint8_t directions, bool capture, bool reserved_modifier)
+{
+    const int target = startup_profiles_pick(_profiles_startup_config, directions,
+                                             capture, reserved_modifier);
+    if (!_profiles_ready || target < 0 || target >= PROFILES_COUNT)
+        return false;
+    const profile_s *stored = _profiles_stored((uint8_t)target);
+    if (!stored)
+        return false;
+    if ((uint8_t)target != _profiles_active)
+    {
+        _profiles_load(stored, false); // Before mapper/radio initialization; no flash write.
+        _profiles_active = (uint8_t)target;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+        atomic_store_explicit(&_profiles_manual_active, (unsigned)target, memory_order_release);
+#endif
+    }
+    return true;
+}
+
+static void _profiles_startup_reply(uint8_t op, uint8_t status, webusb_session_s session)
+{
+    const uint8_t out[7] = {WEBUSB_ID_GCU_STARTUP_PROFILES, 1u, op, status,
+                            _profiles_startup_config.enabled,
+                            _profiles_startup_config.targets, _profiles_active};
+    (void)webusb_send_bulk_session(session, out, sizeof(out));
+}
+
+void profiles_startup_webusb_session(const uint8_t *data, uint32_t size,
+                                     webusb_session_s session)
+{
+    if (!data || size < 3u || data[0] != WEBUSB_ID_GCU_STARTUP_PROFILES ||
+        data[1] != 1u || !webusb_session_current(session))
+        return;
+    const uint8_t op = data[2];
+    if (op == 0u && size == 3u)
+    {
+        _profiles_startup_reply(op, _profiles_ready && !_profiles_startup_pending ? 0u : 1u,
+                                session);
+        return;
+    }
+    if (op != 1u || size != 7u)
+        return;
+    if (!_profiles_ready || _profiles_active != _profiles_startup_durable_active ||
+        (data[5] & 0xf0u) != 0u ||
+        data[3] != _profiles_startup_config.enabled ||
+        data[4] != _profiles_startup_config.targets ||
+        _profiles_startup_pending || _profiles_pending() ||
+        _profiles_request.waiting || _profiles_request.automatic ||
+        _profiles_save_reply_pending)
+    {
+        _profiles_startup_reply(op, 1u, session);
+        return;
+    }
+    const startup_profiles_config_s next = {STARTUP_PROFILES_MAGIC, data[5], data[6]};
+    if (memcmp(&next, &_profiles_startup_config, sizeof(next)) == 0)
+    {
+        _profiles_startup_reply(op, 0u, session);
+        return;
+    }
+    _profiles_startup_config = next;
+    _profiles_startup_session = session;
+    _profiles_startup_pending = true;
+    _profiles_global_dirty = true; // profiles_task is the sole record writer.
+    _profiles_tries = 0;
+}
+
+static void _profiles_startup_finish(bool success)
+{
+    if (!_profiles_startup_pending)
+        return;
+    if (!success)
+    {
+        uint32_t len = 0;
+        const uint8_t *record = record_hal_find(PROFILES_RECORD_GLOBAL, &len);
+        _profiles_startup_config = (startup_profiles_config_s){0};
+        if (record && len == sizeof(profiles_global_head_s) + sizeof(settings_live_s))
+        {
+            const profiles_global_head_s *head = (const profiles_global_head_s *)record;
+            memcpy(&_profiles_startup_config, head->reserved, sizeof(_profiles_startup_config));
+            if (!startup_profiles_valid(_profiles_startup_config))
+                _profiles_startup_config = (startup_profiles_config_s){0};
+        }
+        _profiles_global_dirty = false;
+    }
+    _profiles_startup_reply(1u, success ? 0u : 2u, _profiles_startup_session);
+    _profiles_startup_pending = false;
+}
+#endif
+
 bool profiles_save(void)
 {
     if (!_profiles_ready)
         return false;
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    if (_profiles_startup_pending)
+        return false; // Do not merge an unrelated HHL SAVE_ALL into this record transaction.
+#endif
     _profiles_dirty_mask |= (uint8_t)(1u << _profiles_active);
     _profiles_global_dirty = true;
     _profiles_tries = 0;
@@ -875,6 +1005,9 @@ void profiles_task(uint64_t now_us)
 #endif
                 _profiles_answer(false);
                 _profiles_answer_save(false);
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+                _profiles_startup_finish(false);
+#endif
             }
             return;
 
@@ -896,6 +1029,9 @@ void profiles_task(uint64_t now_us)
 #endif
         _profiles_answer(true);
         _profiles_answer_save(true);
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        _profiles_startup_finish(true);
+#endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
         if (step == PROFILES_STEP_IDLE && _profiles_restore.state == RESTORE_QUEUED)
         {

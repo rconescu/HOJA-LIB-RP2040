@@ -19,6 +19,7 @@ typedef enum
   WEBUSB_ID_BENCH_LOG = 0xB0,   // Bench only (HOJA_BENCH_LOG): the next of the text kept by utilities/bench_log.h
   WEBUSB_ID_GCU_GRIP_TRACE = 0xB8, // Diagnostic build only; no identities or configuration bytes
   WEBUSB_ID_GCU_RGB_TELEMETRY = 0xB9, // Opt-in GCU V1 requested LED frame, read only
+  WEBUSB_ID_GCU_STARTUP_PROFILES = 0xBA, // Opt-in Capture + D-pad profile selection
   WEBUSB_LEGACY_GET_FW_VERSION = 0xAF, 
   WEBUSB_SNAPBACK_CAPTURE = 249, // A stick coming back from a push, both axes at the analog rate (snapback_capture.h)
   WEBUSB_ANALOG_DUMP = 250,

@@ -5,6 +5,7 @@
 #include "driver_define_helper.h"
 #include "devices/battery.h"
 #include "utilities/settings.h"
+#include "utilities/profiles.h"
 #include "utilities/static_config.h"
 #include "input/hover.h"
 #include "input_shared_types.h"
@@ -680,7 +681,36 @@ void boot_init(void)
     // 3. Gamepad mode from ABXY / d-pad, else the saved default for the power source. Undefined
     //    means Auto.
     const autodetect_power_t power = boot_power_source();
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    // Capture + one D-pad direction selects a saved profile without consuming
+    // L/R + Plus recovery, Plus pairing or the other manufacturer boot chords.
+    const mapper_input_code_t directions[4] = {INPUT_CODE_UP, INPUT_CODE_RIGHT,
+                                               INPUT_CODE_DOWN, INPUT_CODE_LEFT};
+    uint8_t direction_mask = 0u;
+    for (uint8_t i = 0u; i < 4u; ++i)
+        if (boot_input_pressed(&input, directions[i]))
+            direction_mask |= (uint8_t)(1u << i);
+    const bool reserved_modifier = boot_input_pressed(&input, INPUT_CODE_START) ||
+        boot_input_pressed(&input, INPUT_CODE_SELECT) ||
+        boot_input_pressed(&input, INPUT_CODE_LB) ||
+        boot_input_pressed(&input, INPUT_CODE_RB) ||
+        boot_input_pressed(&input, INPUT_CODE_HOME) ||
+        boot_input_pressed(&input, INPUT_CODE_EAST) ||
+        boot_input_pressed(&input, INPUT_CODE_WEST) ||
+        boot_input_pressed(&input, INPUT_CODE_NORTH);
+    const bool profile_chord = profiles_startup_select(
+        direction_mask, boot_input_pressed(&input, INPUT_CODE_SHARE), reserved_modifier);
+    mapper_input_s mode_input = input;
+    if (profile_chord)
+        for (uint8_t i = 0u; i < 4u; ++i)
+        {
+            mode_input.presses[directions[i]] = false;
+            mode_input.inputs[directions[i]] = 0;
+        }
+    _boot_info.reportformat = boot_resolve_reportformat(&mode_input);
+#else
     _boot_info.reportformat = boot_resolve_reportformat(&input);
+#endif
     _boot_info.mode_chosen = (_boot_info.reportformat != CORE_REPORTFORMAT_UNDEFINED);
     if (_boot_info.reportformat == CORE_REPORTFORMAT_UNDEFINED)
         _boot_info.reportformat = boot_resolve_default(power);
