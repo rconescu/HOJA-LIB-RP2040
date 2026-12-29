@@ -2076,7 +2076,8 @@ static void _bt_hal_on_channel_close(bool control, bool local_teardown,
                (close_status == FLOSS_HCI_ERR_CONN_TIMEOUT ? 8u : 0u), handle);
 #endif
 #if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
-    if (!local_teardown && _connected &&
+    if (!local_teardown &&
+        close_status == FLOSS_L2CAP_STATUS_REMOTE_CLOSED && _connected &&
         core_current_reportformat() == CORE_REPORTFORMAT_SWPRO &&
         handle != BT_HAL_NO_HANDLE && handle == _wii_acl_handle)
         _grip_peer_channel_handle = handle;
