@@ -313,7 +313,10 @@ static bool _secure_webusb_allowed(const uint8_t *packet, size_t size)
         }
 #endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
-    case 0xB3u: return true;
+    case 0xB3u:
+        return packet[1] == 1u &&
+            ((size == 3u && (packet[2] == 0u || packet[2] == 2u)) ||
+             (size == 8u && packet[2] == 1u));
 #endif
 #if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
     case 0xB4u: return true;

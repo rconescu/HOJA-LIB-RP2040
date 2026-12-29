@@ -37,6 +37,13 @@ void turbo_config_command_session(const uint8_t *data, uint32_t size,
         reply(op, STATUS_INVALID, 0xffu, session);
         return;
     }
+    if (op == TURBO_CONFIG_CAPABILITIES && size == 3)
+    {
+        const uint8_t out[5] = {TURBO_CONFIG_ID, TURBO_CONFIG_VERSION,
+                                TURBO_CONFIG_CAPABILITIES, STATUS_OK, TURBO_TOGGLE_MODE};
+        (void)webusb_send_bulk_session(session, out, sizeof(out));
+        return;
+    }
     if (op == TURBO_CONFIG_READ && size == 3)
     {
         turbo_profile_s profiles[TURBO_PROFILE_COUNT];

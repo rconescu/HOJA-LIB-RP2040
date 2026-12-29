@@ -11,7 +11,8 @@
 #endif
 
 #define TURBO_RECORD_MAGIC 0x42525554u // TURB, little endian
-#define TURBO_RECORD_VERSION 1u
+#define TURBO_RECORD_HOLD_VERSION 1u
+#define TURBO_RECORD_TOGGLE_VERSION 2u
 
 typedef struct {
     uint32_t magic;
@@ -57,6 +58,14 @@ static bool valid(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
     return true;
 }
 
+static bool any_toggle(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
+{
+    for (uint8_t i = 0; i < TURBO_PROFILE_COUNT; ++i)
+        if (profiles[i].face_mask & TURBO_TOGGLE_MODE)
+            return true;
+    return false;
+}
+
 static void publish(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 {
     // Odd generation means an update is in progress. The input path reads at
@@ -79,8 +88,10 @@ void turbo_runtime_init(void)
     {
         turbo_record_s record;
         memcpy(&record, stored, sizeof(record));
-        if (record.magic == TURBO_RECORD_MAGIC && record.version == TURBO_RECORD_VERSION &&
-            record.reserved == 0 && valid(record.profiles))
+        if (record.magic == TURBO_RECORD_MAGIC && record.reserved == 0 &&
+            valid(record.profiles) &&
+            ((record.version == TURBO_RECORD_HOLD_VERSION && !any_toggle(record.profiles)) ||
+             record.version == TURBO_RECORD_TOGGLE_VERSION))
             memcpy(profiles, record.profiles, sizeof(profiles));
         else
             supported = false;
@@ -95,7 +106,9 @@ bool turbo_runtime_save(const turbo_profile_s profiles[TURBO_PROFILE_COUNT])
 {
     if (!atomic_load_explicit(&record_supported, memory_order_acquire) || !valid(profiles))
         return false;
-    turbo_record_s record = {.magic = TURBO_RECORD_MAGIC, .version = TURBO_RECORD_VERSION};
+    turbo_record_s record = {.magic = TURBO_RECORD_MAGIC,
+        .version = any_toggle(profiles) ? TURBO_RECORD_TOGGLE_VERSION :
+                                          TURBO_RECORD_HOLD_VERSION};
     memcpy(record.profiles, profiles, sizeof(record.profiles));
     uint32_t len = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_TURBO, &len);

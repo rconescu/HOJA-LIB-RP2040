@@ -8,6 +8,7 @@
 // Face outputs 0..3 are the only eligible codes. System buttons, triggers,
 // sticks and manufacturer macros cannot be automated by this engine.
 #define TURBO_FACE_MASK 0x0fu
+#define TURBO_TOGGLE_MODE 0x10u
 #define TURBO_MAX_RUN_US 30000000ull
 
 typedef struct {
@@ -19,16 +20,20 @@ typedef struct {
 typedef struct {
     uint64_t started_us[4];
     uint64_t next_edge_us[4];
+    uint64_t last_us;
     uint8_t held_mask;
     uint8_t output_on_mask;
+    uint8_t previous_down_mask;
+    uint8_t toggle_on_mask;
+    uint8_t toggle_suppress_mask;
     uint8_t release_required_mask;
     uint8_t expired_mask;
     uint8_t profile;
     bool connected;
 } turbo_state_s;
 
-// Profile index zero is always automation-free. Enabled profiles use a bounded
-// 4..25 Hz period and a bounded 25..75 percent duty cycle.
+// Profile index zero is always automation-free. Bit 4 of face_mask enables
+// press-to-toggle for the selected face outputs; all modes use a 30s cap.
 bool turbo_profile_valid(const turbo_profile_s *config, uint8_t profile);
 void turbo_reset(turbo_state_s *state);
 // Mutates only eligible face output bits. Disabled/disconnected operation

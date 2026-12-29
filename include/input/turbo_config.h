@@ -11,6 +11,7 @@
 #define TURBO_CONFIG_VERSION 1u
 #define TURBO_CONFIG_READ 0u
 #define TURBO_CONFIG_SET 1u
+#define TURBO_CONFIG_CAPABILITIES 2u
 
 void turbo_config_command(const uint8_t *data, uint32_t size);
 void turbo_config_command_session(const uint8_t *data, uint32_t size,
