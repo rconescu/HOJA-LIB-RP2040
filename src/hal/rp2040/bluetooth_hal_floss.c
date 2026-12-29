@@ -2066,11 +2066,14 @@ static void _bt_hal_on_control(uint8_t op)
 
 #if (defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE) || \
     (defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN)
-static void _bt_hal_on_channel_close(bool control, bool local_teardown, uint16_t handle)
+static void _bt_hal_on_channel_close(bool control, bool local_teardown,
+                                     uint16_t handle, uint16_t close_status)
 {
 #if defined(HOJA_GCU_R4K_GRIP_TRACE) && HOJA_GCU_R4K_GRIP_TRACE
     GRIP_TRACE(GCU_GRIP_TRACE_HID_CHANNEL_CLOSE,
-               (control ? 1u : 0u) | (local_teardown ? 2u : 0u), handle);
+               (control ? 1u : 0u) | (local_teardown ? 2u : 0u) |
+               (close_status == FLOSS_L2CAP_STATUS_REMOTE_CLOSED ? 4u : 0u) |
+               (close_status == FLOSS_HCI_ERR_CONN_TIMEOUT ? 8u : 0u), handle);
 #endif
 #if defined(HOJA_GCU_R4K_GRIP_SHUTDOWN) && HOJA_GCU_R4K_GRIP_SHUTDOWN
     if (!local_teardown && _connected &&
@@ -2081,6 +2084,7 @@ static void _bt_hal_on_channel_close(bool control, bool local_teardown, uint16_t
     (void)control;
     (void)local_teardown;
     (void)handle;
+    (void)close_status;
 #endif
 }
 #endif
