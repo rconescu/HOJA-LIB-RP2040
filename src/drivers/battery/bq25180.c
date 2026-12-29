@@ -280,9 +280,10 @@ bool battery_driver_set_ship_mode(void)
     // Ship mode with wake on button press/adapter insert; the long-press reset stays on
     const uint8_t write[2] = {BQ25180_REG_SHIP_RST, 0b01000000 | BQ25180_SHIP_RST_PUSH_RESET};
 
-    // A bus that never frees must not hang the shutdown: give up and let the caller reboot
+    // A bus that never frees must not hang shutdown. A short write is also a
+    // failed command, so retry it within the same bounded attempt budget.
     int ret = -1;
-    for(int attempt = 0; attempt < 20 && ret < 0; attempt++)
+    for(int attempt = 0; attempt < 20 && ret != 2; attempt++)
     {
         ret = i2c_hal_write_timeout_us(i2c, BQ25180_SLAVE_ADDRESS, write, 2, false, 16000);
     }
