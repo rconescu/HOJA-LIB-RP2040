@@ -1172,6 +1172,11 @@ void mapper_config_command_session(mapper_cmd_t cmd, webreport_cmd_confirm_t cb,
         webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
         break;
 
+        case MAPPER_CMD_WEBUSB_END:
+        mapper_webusb_remap_preview_end();
+        webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, true, NULL, 0);
+        break;
+
         default:
         webusb_command_confirm_owned(cb, session, CFG_BLOCK_INPUT, cmd, false, NULL, 0);
         break;

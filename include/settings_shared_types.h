@@ -85,6 +85,9 @@ typedef enum
     MAPPER_CMD_WEBUSB_WII_NUNCHUK,
     MAPPER_CMD_WEBUSB_WII_CLASSIC,
     MAPPER_CMD_WEBUSB_WII_SIDEWAYS,
+    // Explicitly stop a temporary WebUSB mapping preview without requiring
+    // a cable disconnect. Older firmware rejects this command safely.
+    MAPPER_CMD_WEBUSB_END,
 } mapper_cmd_t;
 
 typedef enum 
