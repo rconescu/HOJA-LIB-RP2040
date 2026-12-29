@@ -1,6 +1,9 @@
 #include "usb/webusb.h"
 #include "utilities/interval.h"
 #include "input_shared_types.h"
+#if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY
+#include "rgb_telemetry.h"
+#endif
 
 #include "utilities/settings.h"
 #include "utilities/static_config.h"
@@ -606,6 +609,19 @@ bool webusb_command_handler_session(webusb_session_s source,
         case WEBUSB_ID_PROFILE:
             profiles_webusb_session(data, size, source);
         break;
+
+#if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY
+        case WEBUSB_ID_GCU_RGB_TELEMETRY:
+        {
+            if (size != 3u || data[1] != GCU_RGB_TELEMETRY_VERSION || data[2] != 0u)
+                return false;
+            uint8_t out[GCU_RGB_TELEMETRY_REPLY_SIZE];
+            gcu_rgb_telemetry_arm();
+            gcu_rgb_telemetry_reply(out);
+            (void)webusb_send_bulk_session(source, out, sizeof(out));
+        }
+        break;
+#endif
 
 #if defined(HOJA_GCU_R4K_PROFILE_SNAPSHOT) && HOJA_GCU_R4K_PROFILE_SNAPSHOT
         case PROFILES_SNAPSHOT_ID:

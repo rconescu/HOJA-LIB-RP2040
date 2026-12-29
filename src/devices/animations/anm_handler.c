@@ -7,6 +7,9 @@
 #include "hoja.h"
 
 #include "board_config.h"
+#if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY
+#include "rgb_telemetry.h"
+#endif
 
 #include "devices/rgb.h"
 #include "hal/rgb_hal.h"
@@ -580,6 +583,9 @@ void anm_handler_tick()
     anm_utility_process(hold ? _anm_hold_leds : _current_ani_leds, _adjusted_ani_leds, brightness);
 
     RGB_DRIVER_UPDATE(_adjusted_ani_leds);
+    #if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY
+    gcu_rgb_telemetry_publish(_adjusted_ani_leds);
+    #endif
     #endif
     #endif
 }
