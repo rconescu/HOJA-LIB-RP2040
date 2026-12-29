@@ -502,6 +502,15 @@ void console_hosts_control_command_session(const uint8_t *data, uint32_t size,
                                            webusb_session_s session)
 {
     if (!webusb_session_current(session)) return;
+    // Read-only capability probe for clients that have B1 metadata but must
+    // not assume the separately optional B2 write handler is installed.
+    if (data && size == 4u && data[0] == CONSOLE_HOSTS_CONTROL_ID &&
+        data[1] == CONSOLE_HOSTS_CONTROL_VERSION && data[2] == 0u &&
+        data[3] == CONSOLE_HOSTS_AUTO)
+    {
+        _console_hosts_control_reply(0u, CONSOLE_HOSTS_AUTO, 0u, session);
+        return;
+    }
     uint8_t op = size > 2 && data ? data[2] : 0xFFu;
     uint8_t index = size > 3 && data ? data[3] : CONSOLE_HOSTS_AUTO;
     if (!data || size < 4 || data[0] != CONSOLE_HOSTS_CONTROL_ID ||
