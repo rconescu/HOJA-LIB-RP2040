@@ -20,13 +20,21 @@
 #include "hal/rp2040/boot_layout.h"
 #endif
 
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+#if !defined(HOJA_BOOTLOADER)
+#error "The RP2040 startup guard requires the HOJA USB updater"
+#endif
+#include "hal/rp2040/startup_guard.h"
+static rp2040_startup_guard_s _startup_guard;
+#endif
+
 #include "board_config.h"
 
 #if defined(HOJA_BLUETOOTH_DRIVER) && (HOJA_BLUETOOTH_DRIVER == BLUETOOTH_DRIVER_HAL)
 #include "pico/cyw43_arch.h"
 #endif
 
-void sys_hal_reboot()
+static void _sys_hal_reboot_raw(void)
 {
     // Configure the watchdog to reset the chip after a short delay
     watchdog_reboot(0, 0, 0);
@@ -34,12 +42,26 @@ void sys_hal_reboot()
     for(;;){}
 }
 
+void sys_hal_reboot()
+{
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+    // Explicit shutdown, mode changes and settings reboots are healthy
+    // restarts; only an unacknowledged watchdog fault enters the updater.
+    rp2040_startup_guard_ack(&_startup_guard);
+#endif
+    _sys_hal_reboot_raw();
+}
+
 void sys_hal_bootloader()
 {
 #if defined(HOJA_BOOTLOADER)
     // The HOJA bootloader's update mode: it reads the request once the watchdog has restarted the chip
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+    rp2040_startup_guard_update(&_startup_guard);
+#else
     boot_request_set(BOOT_REQUEST_UPDATE);
-    sys_hal_reboot();
+#endif
+    _sys_hal_reboot_raw();
 #else
     reset_usb_boot(0, 0);
 #endif
@@ -69,11 +91,26 @@ void sys_hal_sleep_us(uint32_t us)
 
 void sys_hal_tick(uint64_t now_us)
 {
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+    if (!rp2040_startup_guard_feed_allowed(&_startup_guard))
+        return;
+#endif
     watchdog_update();
 }
 
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+void sys_hal_startup_guard_complete(void)
+{
+    rp2040_startup_guard_ack(&_startup_guard);
+    watchdog_update();
+}
+#endif
+
 bool sys_hal_init()
 {
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+    rp2040_startup_guard_arm(&_startup_guard);
+#endif
     watchdog_enable(5000, false);
     timer_hw->dbgpause = 0;
     // Test overclock

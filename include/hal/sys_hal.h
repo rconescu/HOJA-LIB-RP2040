@@ -26,6 +26,12 @@ uint32_t sys_hal_random();
 // Update watchdog if applicable
 void sys_hal_tick(uint64_t now_us);
 
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+// Called only after a successful first core/task pass, or before deliberate
+// ship mode. Early watchdog expiry enters the existing HOJA USB updater.
+void sys_hal_startup_guard_complete(void);
+#endif
+
 // Current u64 time
 uint64_t sys_hal_now_us(void);
 

@@ -183,6 +183,10 @@ void hoja_deinit(callback_t cb)
 
 void hoja_shutdown()
 {
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+  // A deliberate low-battery/manual ship must not restart into USB update.
+  sys_hal_startup_guard_complete();
+#endif
   cb_hoja_shutdown();
 
 #if defined(HOJA_TRANSPORT_BT_DRIVER) && (HOJA_TRANSPORT_BT_DRIVER == BT_DRIVER_ESP32HCI)
@@ -455,12 +459,23 @@ void _hoja_init_core_tasks(void)
 }
 
 // The task loop (core 1), before its first pass
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+static bool _hoja_task_1_setup(void)
+#else
 static void _hoja_task_1_setup(void)
+#endif
 {
   // init core on core 1
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+  bool core_ready = _core_format_init();
+#else
   _core_format_init();
+#endif
 
   _hoja_init_core_tasks();
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+  return core_ready;
+#endif
 }
 
 // One pass of the task loop
@@ -549,11 +564,22 @@ static inline void _hoja_task_1_pass(void)
 // Core 1 task loop entrypoint
 void _hoja_task_1()
 {
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+  bool core_ready = _hoja_task_1_setup();
+#else
   _hoja_task_1_setup();
+#endif
 
   for (;;)
   {
     _hoja_task_1_pass();
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+    if (core_ready)
+    {
+      sys_hal_startup_guard_complete();
+      core_ready = false;
+    }
+#endif
   }
 }
 
@@ -603,12 +629,23 @@ void _hoja_task_0()
 static void _hoja_task_single(void)
 {
   _hoja_task_0_setup();
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+  bool core_ready = _hoja_task_1_setup();
+#else
   _hoja_task_1_setup();
+#endif
 
   for (;;)
   {
     _hoja_task_0_pass();
     _hoja_task_1_pass();
+#if defined(HOJA_GCU_R4K_STARTUP_GUARD) && HOJA_GCU_R4K_STARTUP_GUARD
+    if (core_ready)
+    {
+      sys_hal_startup_guard_complete();
+      core_ready = false;
+    }
+#endif
   }
 }
 #endif
