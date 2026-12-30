@@ -3801,7 +3801,11 @@ bool transport_bt_forget_host(core_reportformat_t format)
     {
         floss_addr_t addr;
         _bt_hal_addr_from_hoja(mac, &addr);
-        floss_gap_bond_forget(&addr);
+        floss_err_t result = floss_gap_bond_forget(&addr);
+        // A missing radio bond is already forgotten. Any storage failure must
+        // leave the manufacturer's address/key intact for a safe retry.
+        if (result != FLOSS_OK && result != FLOSS_ERR_NOT_FOUND)
+            return false;
     }
     memset(mac, 0, 6);
     // The Switch pairs over USB and hands us its key
