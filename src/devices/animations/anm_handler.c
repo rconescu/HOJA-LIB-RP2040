@@ -738,10 +738,10 @@ void anm_handler_tick()
             gcu_output_rgb_render(_adjusted_ani_leds, (uint32_t)sys_hal_now_us(),
                                   rgb_config->reserved);
         else
-            (void)gcu_output_rgb_take_rises(); // Never replay a masked press later.
+            gcu_output_rgb_suppress((uint32_t)sys_hal_now_us());
     }
     else
-        (void)gcu_output_rgb_take_rises();
+        gcu_output_rgb_suppress((uint32_t)sys_hal_now_us());
 #endif
 
     RGB_DRIVER_UPDATE(_adjusted_ani_leds);
