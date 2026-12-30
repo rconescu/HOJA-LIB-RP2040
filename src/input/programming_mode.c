@@ -3,10 +3,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "input/programming_chord.h"
-#if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
-    (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
 #include "utilities/profiles.h"
-#endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/programming_turbo_edit.h"
 #endif
@@ -26,6 +23,13 @@ static atomic_uint edit_result;
 static atomic_uint visual_state;
 static atomic_uint visual_face;
 static atomic_uint visual_event;
+typedef enum { REMAP_IDLE, REMAP_ARMING, REMAP_WAIT_NEUTRAL,
+               REMAP_TARGET } remap_phase_t;
+static remap_phase_t remap_phase;
+static uint8_t remap_source;
+static uint8_t remap_profile;
+static uint32_t remap_at_us;
+static atomic_uint remap_request;
 static uint16_t previous_buttons;
 static bool editor_armed;
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
@@ -184,6 +188,78 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
 }
 #endif
 
+static void remap_cancel(void)
+{
+    remap_phase = REMAP_IDLE;
+    atomic_store_explicit(&visual_state, PROGRAMMING_VISUAL_READY, memory_order_release);
+    atomic_store_explicit(&visual_face, 0xffu, memory_order_release);
+}
+
+static bool remap_handle(const mapper_input_s *input, uint32_t now_us,
+                         unsigned held_inputs)
+{
+    if (remap_phase == REMAP_IDLE) {
+        if (held_inputs != 2u || !input->presses[INPUT_CODE_SHARE]) return false;
+        for (uint8_t source = 0; source <= INPUT_CODE_RB; ++source) {
+            if (!input->presses[source]) continue;
+            remap_source = source;
+            remap_profile = profiles_active_index();
+            remap_at_us = now_us;
+            remap_phase = REMAP_ARMING;
+            atomic_store_explicit(&visual_state, PROGRAMMING_VISUAL_REMAP,
+                                  memory_order_release);
+            atomic_store_explicit(&visual_face,
+                source < 4u ? source : 0xffu, memory_order_release);
+            return true;
+        }
+        return false;
+    }
+    if (remap_phase == REMAP_ARMING) {
+        if (held_inputs != 2u || !input->presses[INPUT_CODE_SHARE] ||
+            !input->presses[remap_source]) {
+            remap_cancel();
+            atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_CANCEL,
+                                  memory_order_release);
+        } else if ((uint32_t)(now_us - remap_at_us) >= 1000000u)
+            remap_phase = REMAP_WAIT_NEUTRAL;
+        return true;
+    }
+    if (remap_phase == REMAP_WAIT_NEUTRAL) {
+        if (!held_inputs) {
+            remap_phase = REMAP_TARGET;
+            remap_at_us = now_us;
+        }
+        return true;
+    }
+    if ((uint32_t)(now_us - remap_at_us) > 3000000u ||
+        input->presses[INPUT_CODE_SELECT]) {
+        remap_cancel();
+        atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_CANCEL,
+                              memory_order_release);
+        return true;
+    }
+    if (!held_inputs) return true;
+    if (held_inputs == 1u) {
+        for (uint8_t target = 0; target <= INPUT_CODE_RB; ++target) {
+            if (!input->presses[target]) continue;
+            const unsigned encoded = (unsigned)(remap_source + 1u) |
+                ((unsigned)target << 8) | ((unsigned)remap_profile << 16);
+            unsigned empty = 0;
+            if (!atomic_compare_exchange_strong_explicit(&remap_request,
+                    &empty, encoded, memory_order_acq_rel,
+                    memory_order_acquire))
+                atomic_store_explicit(&visual_event,
+                    PROGRAMMING_VISUAL_EVENT_REJECTED, memory_order_release);
+            remap_cancel();
+            return true;
+        }
+    }
+    remap_cancel();
+    atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_REJECTED,
+                          memory_order_release);
+    return true;
+}
+
 static uint16_t digital_buttons(const mapper_input_s *input)
 {
     uint16_t mask = 0;
@@ -211,6 +287,8 @@ void programming_mode_reset(void)
     atomic_store_explicit(&visual_state, PROGRAMMING_VISUAL_IDLE, memory_order_release);
     atomic_store_explicit(&visual_face, 0xffu, memory_order_release);
     atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_NONE, memory_order_release);
+    remap_phase = REMAP_IDLE;
+    atomic_store_explicit(&remap_request, 0u, memory_order_release);
 }
 
 void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligible)
@@ -233,6 +311,7 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
         atomic_store_explicit(&active, true, memory_order_release);
         previous_buttons = 0;
         editor_armed = false;
+        remap_cancel();
         atomic_store_explicit(&visual_state, PROGRAMMING_VISUAL_READY, memory_order_release);
         atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_ENTER,
                               memory_order_release);
@@ -244,6 +323,8 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
         atomic_store_explicit(&active, false, memory_order_release);
         atomic_store_explicit(&edit_request, 0, memory_order_release);
         editor_armed = false;
+        remap_cancel();
+        atomic_store_explicit(&remap_request, 0u, memory_order_release);
         if (result.event == PROGRAMMING_CHORD_EXIT)
             atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_EXIT,
                                   memory_order_release);
@@ -268,6 +349,11 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
         if (!editor_armed) {
             if (!held_inputs) editor_armed = true;
         } else if (atomic_load_explicit(&active, memory_order_acquire)) {
+            if (remap_phase != REMAP_IDLE && remap_handle(input, now_us, held_inputs)) {
+                previous_buttons = now_buttons;
+                memset(input, 0, sizeof(*input));
+                return;
+            }
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
             if (record_handle(input, now_us, held_inputs)) {
                 previous_buttons = now_buttons;
@@ -275,6 +361,11 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
                 return;
             }
 #endif
+            if (remap_handle(input, now_us, held_inputs)) {
+                previous_buttons = now_buttons;
+                memset(input, 0, sizeof(*input));
+                return;
+            }
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
             const uint16_t rising = now_buttons & (uint16_t)~previous_buttons;
             if (held_inputs == 1u && rising && !(rising & (rising - 1u)) &&
@@ -324,6 +415,27 @@ bool programming_mode_intercepts_config(void)
 
 bool programming_mode_task(void)
 {
+    const unsigned remap = atomic_exchange_explicit(&remap_request, 0u,
+                                                    memory_order_acq_rel);
+    if (remap) {
+        programming_mode_result_t status = PROGRAMMING_MODE_RESULT_REJECTED;
+        if (atomic_load_explicit(&active, memory_order_acquire) &&
+            (uint8_t)(remap >> 16) == profiles_active_index()) {
+            const profiles_remap_result_t result = profiles_programming_remap(
+                (uint8_t)(remap >> 16), (uint8_t)((remap & 0xffu) - 1u),
+                (uint8_t)(remap >> 8));
+            status = result == PROFILES_REMAP_SAVED ? PROGRAMMING_MODE_RESULT_SAVED :
+                result == PROFILES_REMAP_STORAGE_FAILED ?
+                    PROGRAMMING_MODE_RESULT_STORAGE_FAILED : PROGRAMMING_MODE_RESULT_REJECTED;
+        }
+        atomic_store_explicit(&edit_result, status, memory_order_release);
+        atomic_store_explicit(&visual_event,
+            status == PROGRAMMING_MODE_RESULT_SAVED ? PROGRAMMING_VISUAL_EVENT_SAVED :
+            status == PROGRAMMING_MODE_RESULT_STORAGE_FAILED ?
+                PROGRAMMING_VISUAL_EVENT_STORAGE_FAILED : PROGRAMMING_VISUAL_EVENT_REJECTED,
+            memory_order_release);
+        return true;
+    }
     const unsigned encoded = atomic_exchange_explicit(&edit_request, 0,
                                                        memory_order_acq_rel);
     if (!encoded) {
@@ -377,11 +489,18 @@ bool programming_mode_task(void)
             memory_order_release);
     const programming_mode_result_t status = (programming_mode_result_t)
         atomic_load_explicit(&edit_result, memory_order_acquire);
-    atomic_store_explicit(&visual_event,
+    programming_visual_event_t feedback =
         status == PROGRAMMING_MODE_RESULT_SAVED ? PROGRAMMING_VISUAL_EVENT_SAVED :
         status == PROGRAMMING_MODE_RESULT_STORAGE_FAILED ?
-            PROGRAMMING_VISUAL_EVENT_STORAGE_FAILED : PROGRAMMING_VISUAL_EVENT_REJECTED,
-        memory_order_release);
+            PROGRAMMING_VISUAL_EVENT_STORAGE_FAILED : PROGRAMMING_VISUAL_EVENT_REJECTED;
+    if (status == PROGRAMMING_MODE_RESULT_SAVED &&
+        action == PROGRAMMING_TURBO_TOGGLE_FACE && (encoded >> 8 & 0xffu) < 4u)
+        feedback = (profiles[requested_profile].face_mask &
+                    (1u << ((encoded >> 8) & 0xffu))) ?
+            PROGRAMMING_VISUAL_EVENT_TURBO_ENABLED :
+            PROGRAMMING_VISUAL_EVENT_TURBO_DISABLED;
+    atomic_store_explicit(&visual_event,
+                          feedback, memory_order_release);
 #else
     (void)encoded;
     atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,

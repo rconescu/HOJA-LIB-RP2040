@@ -866,6 +866,7 @@ static inline void _set_joystick_axis(uint16_t *pos, uint16_t *neg, int16_t valu
 }
 
 static int8_t default_codes_switch[MAPPER_INPUT_COUNT];
+static bool _default_switch_codes_ready;
 static int8_t default_codes_snes[MAPPER_INPUT_COUNT];
 static int8_t default_codes_n64[MAPPER_INPUT_COUNT];
 static int8_t default_codes_gamecube[MAPPER_INPUT_COUNT];
@@ -936,6 +937,7 @@ static void _mapper_refresh_default_codes(void)
         return;
 
     _mapper_apply_default_maps(default_codes_switch,   default_static_switch,   SWITCH_CODE_UNUSED,   &cfg->defaults_switch);
+    _default_switch_codes_ready = true;
     _mapper_apply_default_maps(default_codes_snes,     default_static_snes,     SNES_CODE_UNUSED,     &cfg->defaults_snes);
     _mapper_apply_default_maps(default_codes_n64,      default_static_n64,      N64_CODE_UNUSED,      &cfg->defaults_n64);
     _mapper_apply_default_maps(default_codes_gamecube, default_static_gamecube, GAMECUBE_CODE_UNUSED, &cfg->defaults_gamecube);
@@ -954,6 +956,13 @@ static void _mapper_refresh_default_codes(void)
             default_static_wii[p][i] = default_static_switch[i];
         }
     }
+}
+
+int8_t mapper_default_switch_output(mapper_input_code_t input)
+{
+    if (!_default_switch_codes_ready || input < 0 || input >= MAPPER_INPUT_COUNT)
+        return SWITCH_CODE_UNUSED;
+    return default_codes_switch[input];
 }
 
 static uint8_t _lhapticmode = 0;

@@ -18,6 +18,9 @@ void mapper_config_command_session(mapper_cmd_t cmd, webreport_cmd_confirm_t cb,
 
 void mapper_init();
 const inputConfigSlot_s *mapper_get_active_profile(void);
+// Board-defined default Switch output for one physical input, or -1 when
+// unavailable. Used by the opt-in on-controller remap editor.
+int8_t mapper_default_switch_output(mapper_input_code_t input);
 core_reportformat_t mapper_get_palette_format(void);
 void mapper_webusb_remap_preview_end(void);
 // Select which Wii profile (Nunchuk / Classic Pro / Sideways) the mapper reads in Wii mode.

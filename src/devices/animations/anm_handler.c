@@ -349,10 +349,16 @@ static void _anm_programming_overlay(rgb_s *output, uint32_t now_us,
         color = COLOR_CYAN;
         lit = ((now_us / 140000u) & 1u) == 0u;
     }
+    if (state == PROGRAMMING_VISUAL_REMAP) {
+        color = COLOR_CYAN;
+        lit = ((now_us / 140000u) & 1u) == 0u;
+    }
     if (recent_event != PROGRAMMING_VISUAL_EVENT_NONE) {
         lit = ((age / 100000u) & 1u) == 0u;
         switch (recent_event) {
         case PROGRAMMING_VISUAL_EVENT_SAVED: color = COLOR_GREEN; break;
+        case PROGRAMMING_VISUAL_EVENT_TURBO_ENABLED: color = COLOR_GREEN; break;
+        case PROGRAMMING_VISUAL_EVENT_TURBO_DISABLED: color = COLOR_CYAN; break;
         case PROGRAMMING_VISUAL_EVENT_REJECTED:
         case PROGRAMMING_VISUAL_EVENT_STORAGE_FAILED: color = COLOR_RED; break;
         case PROGRAMMING_VISUAL_EVENT_CANCEL: color = COLOR_PURPLE; break;

@@ -47,6 +47,18 @@ void profiles_init(void);
 // The current settings profile, for optional per-profile features.
 uint8_t profiles_active_index(void);
 
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+typedef enum {
+    PROFILES_REMAP_REJECTED,
+    PROFILES_REMAP_SAVED,
+    PROFILES_REMAP_STORAGE_FAILED,
+} profiles_remap_result_t;
+// Settings-task only. Updates one atomic active-profile record after the
+// programming gesture has consumed both physical input edges.
+profiles_remap_result_t profiles_programming_remap(uint8_t profile,
+    uint8_t source, uint8_t target);
+#endif
+
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
 // Capture + one D-pad direction at boot. The recovery, pairing and manual mode
 // combinations take precedence; a missing saved profile leaves boot unchanged.

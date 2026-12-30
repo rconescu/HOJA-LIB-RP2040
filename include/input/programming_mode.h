@@ -31,6 +31,7 @@ typedef enum {
     PROGRAMMING_VISUAL_RECORD_ARM,
     PROGRAMMING_VISUAL_RECORDING,
     PROGRAMMING_VISUAL_CLEAR,
+    PROGRAMMING_VISUAL_REMAP,
 } programming_visual_state_t;
 typedef enum {
     PROGRAMMING_VISUAL_EVENT_NONE,
@@ -40,6 +41,8 @@ typedef enum {
     PROGRAMMING_VISUAL_EVENT_CANCEL,
     PROGRAMMING_VISUAL_EVENT_REJECTED,
     PROGRAMMING_VISUAL_EVENT_STORAGE_FAILED,
+    PROGRAMMING_VISUAL_EVENT_TURBO_ENABLED,
+    PROGRAMMING_VISUAL_EVENT_TURBO_DISABLED,
 } programming_visual_event_t;
 // Lock-free snapshot for the RGB task; face is 0..3 or 0xff for none.
 programming_visual_state_t programming_mode_visual_state(uint8_t *face);

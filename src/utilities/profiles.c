@@ -13,6 +13,8 @@
 #include "utilities/settings.h"
 #if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
 #include "input/programming_mode.h"
+#include "input/mapper.h"
+#include "cores/cores.h"
 #endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
 #include "utilities/crc32.h"
@@ -470,6 +472,45 @@ static bool _profiles_pending(void)
     return _profiles_dirty_mask || _profiles_global_dirty || r->apply || r->write || _profiles_upgrade_global ||
            _profiles_upgrade_mask;
 }
+
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+static bool _programming_remap_button(uint8_t code)
+{
+    // Face, D-pad and L/R are digital on this board. HOME, Power, Plus,
+    // Minus, Capture and both trigger sensors remain reserved or calibrated.
+    return code <= INPUT_CODE_RB;
+}
+
+profiles_remap_result_t profiles_programming_remap(uint8_t profile,
+    uint8_t source, uint8_t target)
+{
+    if (!_profiles_ready || _profiles_tries >= PROFILES_WRITE_TRIES ||
+        _profiles_pending() || _profiles_request.waiting ||
+        !_programming_remap_button(source) ||
+        !_programming_remap_button(target) ||
+        profile != _profiles_active || !input_config ||
+        input_config->input_config_version != CFG_BLOCK_INPUT_VERSION ||
+        core_current_reportformat() != CORE_REPORTFORMAT_SWPRO)
+        return PROFILES_REMAP_REJECTED;
+    const int8_t output = mapper_default_switch_output((mapper_input_code_t)target);
+    if (output < SWITCH_CODE_A || output > SWITCH_CODE_R)
+        return PROFILES_REMAP_REJECTED;
+    inputConfigSlot_s *slot = &input_config->input_profile_switch[source];
+    if (slot->output_mode != 0u) // Preserve advanced manufacturer mappings.
+        return PROFILES_REMAP_REJECTED;
+    if (slot->output_code == output)
+        return PROFILES_REMAP_SAVED; // No flash wear for an unchanged mapping.
+    const int8_t old = slot->output_code;
+    slot->output_code = output;
+    // A profile record is atomic. On failed storage, undo the live edit;
+    // other profiles, other controller modes and the global record are intact.
+    if (!_profiles_write(profile, _profiles_names[profile], profile)) {
+        slot->output_code = old;
+        return PROFILES_REMAP_STORAGE_FAILED;
+    }
+    return PROFILES_REMAP_SAVED;
+}
+#endif
 
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
 static uint32_t _profiles_restore_u32(const uint8_t *data)
