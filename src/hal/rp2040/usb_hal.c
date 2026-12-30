@@ -20,6 +20,9 @@
 #include "hardware/structs/usb.h"
 
 #include "hoja.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 
 #include "hhl_tusb.h"
 
@@ -147,6 +150,9 @@ static void _usb_hal_webusb_rx(const uint8_t *data, uint16_t len)
 void transport_usb_stop()
 {
     _usb_hal_mounted = false;
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    gcu_output_rgb_disconnect();
+#endif
     hhl_tusb_stop();
 }
 
@@ -286,6 +292,9 @@ void transport_usb_task(uint64_t timestamp)
         {
             if (hhl_tusb_report_send(_core_report.data[0], &_core_report.data[1], _core_report.size - 1))
             {
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+                gcu_output_rgb_accept(sys_hal_core_num());
+#endif
                 tasks_mark_sent();
                 hhl_tusb_task();
             }

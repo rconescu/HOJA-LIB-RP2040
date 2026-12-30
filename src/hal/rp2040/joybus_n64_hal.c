@@ -21,6 +21,9 @@
 #include "hoja_bsp.h"
 #include "utilities/tasks.h"
 #include "utilities/autodetect.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 
 typedef enum
 {
@@ -142,6 +145,12 @@ void _n64_send_poll()
   pio_sm_put_blocking(PIO_IN_USE_N64, PIO_SM, ALIGNED_JOYBUS_8(out.buttons_2));
   pio_sm_put_blocking(PIO_IN_USE_N64, PIO_SM, ALIGNED_JOYBUS_8(out.stick_x));
   pio_sm_put_blocking(PIO_IN_USE_N64, PIO_SM, ALIGNED_JOYBUS_8(out.stick_y));
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+  uint8_t mask = (out.button_a ? GCU_OUTPUT_A : 0u) |
+                 (out.button_b ? GCU_OUTPUT_B : 0u) |
+                 ((out.stick_x || out.stick_y) ? GCU_OUTPUT_LSTICK : 0u);
+  gcu_output_rgb_accept_mask(mask);
+#endif
   _n64_sent_poll = true; // Set flag for auto-init
 }
 

@@ -7,6 +7,13 @@
 #include "hoja.h"
 
 #include "board_config.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_render.h"
+#include "output_rgb_state.h"
+#include "hal/sys_hal.h"
+#include "devices/battery.h"
+#include "devices/fuelgauge.h"
+#endif
 #if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY
 #include "rgb_telemetry.h"
 #endif
@@ -596,6 +603,38 @@ void anm_handler_tick()
     anm_utility_process(hold ? _anm_hold_leds : _current_ani_leds, RGB_DRIVER_FRAMES(), brightness);
     #else
     anm_utility_process(hold ? _anm_hold_leds : _current_ani_leds, _adjusted_ani_leds, brightness);
+
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    // The output effect is never allowed to obscure connecting, idle,
+    // shutdown, low-battery or charging indications. Status/Power LED is
+    // excluded by the board-specific renderer in every case.
+    if (!_rgb_shutting_down && !_anm_idle_active && !hold && rgb_config &&
+        transport_current_connection() == TP_CONNSTAT_CONNECTED)
+    {
+        battery_status_s power = {0};
+        fuelgauge_status_s gauge = {0};
+        battery_get_status(&power);
+        fuelgauge_get_status(&gauge);
+        uint8_t warning_percent = 20u;
+        bool priority_status = false;
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+        rgb_rules_s output_rules;
+        if (rgb_rules_snapshot(&output_rules))
+            warning_percent = rgb_rules_low_battery_percent(&output_rules);
+        priority_status = (rgb_rules_live_context(0u) &
+            (RGB_RULE_CONTEXT_PAIRING | RGB_RULE_CONTEXT_UPDATE |
+             RGB_RULE_CONTEXT_FAULT | RGB_RULE_CONTEXT_STANDBY)) != 0u;
+#endif
+        if (!power.charging && !priority_status &&
+            !(gauge.connected && gauge.percent <= warning_percent))
+            gcu_output_rgb_render(_adjusted_ani_leds, (uint32_t)sys_hal_now_us(),
+                                  rgb_config->reserved);
+        else
+            (void)gcu_output_rgb_take_rises(); // Never replay a masked press later.
+    }
+    else
+        (void)gcu_output_rgb_take_rises();
+#endif
 
     RGB_DRIVER_UPDATE(_adjusted_ani_leds);
     #if defined(HOJA_GCU_R4K_RGB_TELEMETRY) && HOJA_GCU_R4K_RGB_TELEMETRY

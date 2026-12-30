@@ -53,6 +53,9 @@
 #endif
 
 #include "hal/sys_hal.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 #include "transport/transport.h"
 
 #include "hoja.h"
@@ -1029,6 +1032,9 @@ static void _bt_hal_try_send(void)
 #endif
         if (sent == FLOSS_OK)
         {
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+            gcu_output_rgb_accept(sys_hal_core_num());
+#endif
             _wii_last_report_ms = _bt_hal_now_ms();
             tasks_mark_sent_isr();
         }

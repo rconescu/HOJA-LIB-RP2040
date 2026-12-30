@@ -64,6 +64,9 @@ deviceInfoStatic_s    device_static = {
 #if defined(HOJA_GCU_R4K_AUTO_HOST_ORDER) && HOJA_GCU_R4K_AUTO_HOST_ORDER && HOJA_BT_USES_FLOSS
         [8] = 'A', [9] = 'O', [10] = 'R', [11] = '1',
 #endif
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+        [12] = 'G', [13] = 'O', [14] = 'R', [15] = '1',
+#endif
     },
 };
 

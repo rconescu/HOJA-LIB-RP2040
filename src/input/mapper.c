@@ -15,6 +15,50 @@
 
 #include "hoja.h"
 #include "cores/cores.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+
+static uint8_t _mapper_output_rgb_mask(core_reportformat_t format, const mapper_input_s *in)
+{
+    uint8_t mask = 0;
+    int a = -1, b = -1, x = -1, y = -1, lx = -1, ly = -1;
+    switch (format)
+    {
+        case CORE_REPORTFORMAT_SWPRO:
+            a = SWITCH_CODE_A; b = SWITCH_CODE_B; x = SWITCH_CODE_X; y = SWITCH_CODE_Y;
+            lx = SWITCH_CODE_LX_RIGHT; ly = SWITCH_CODE_LY_UP; break;
+        case CORE_REPORTFORMAT_XINPUT:
+            a = XINPUT_CODE_A; b = XINPUT_CODE_B; x = XINPUT_CODE_X; y = XINPUT_CODE_Y;
+            lx = XINPUT_CODE_LX_RIGHT; ly = XINPUT_CODE_LY_UP; break;
+        case CORE_REPORTFORMAT_SLIPPI:
+        case CORE_REPORTFORMAT_GAMECUBE:
+            a = GAMECUBE_CODE_A; b = GAMECUBE_CODE_B; x = GAMECUBE_CODE_X; y = GAMECUBE_CODE_Y;
+            lx = GAMECUBE_CODE_LX_RIGHT; ly = GAMECUBE_CODE_LY_UP; break;
+        case CORE_REPORTFORMAT_N64:
+            a = N64_CODE_A; b = N64_CODE_B;
+            lx = N64_CODE_LX_RIGHT; ly = N64_CODE_LY_UP; break;
+        case CORE_REPORTFORMAT_SNES:
+            a = SNES_CODE_A; b = SNES_CODE_B; x = SNES_CODE_X; y = SNES_CODE_Y; break;
+        case CORE_REPORTFORMAT_SINPUT:
+            a = SINPUT_CODE_SOUTH; b = SINPUT_CODE_EAST;
+            x = SINPUT_CODE_WEST; y = SINPUT_CODE_NORTH;
+            lx = SINPUT_CODE_LX_RIGHT; ly = SINPUT_CODE_LY_UP; break;
+        case CORE_REPORTFORMAT_WII:
+            a = WII_CODE_CC_A; b = WII_CODE_CC_B; x = WII_CODE_CC_X; y = WII_CODE_CC_Y;
+            lx = WII_CODE_CC_LX_RIGHT; ly = WII_CODE_CC_LY_UP; break;
+        default: break;
+    }
+    if (a >= 0 && in->presses[a]) mask |= GCU_OUTPUT_A;
+    if (b >= 0 && in->presses[b]) mask |= GCU_OUTPUT_B;
+    if (x >= 0 && in->presses[x]) mask |= GCU_OUTPUT_X;
+    if (y >= 0 && in->presses[y]) mask |= GCU_OUTPUT_Y;
+    // Both directions of each left-stick axis occupy adjacent output codes.
+    if (lx >= 0 && ly >= 0 && (in->inputs[lx] || in->inputs[lx + 1] ||
+                                in->inputs[ly] || in->inputs[ly + 1]))
+        mask |= GCU_OUTPUT_LSTICK;
+    return mask;
+}
+#endif
 
 #include "devices/animations/anm_authentic.h"
 #if defined(HOJA_RGB_DRIVER) && (HOJA_RGB_DRIVER > 0)
@@ -1506,8 +1550,12 @@ mapper_input_s mapper_get_input()
         face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
                                     automation_allowed, sys_hal_now_us(), &output);
 #endif
-    return output;
 #else
-    return _mapper_operation(&_standard_op);
+    mapper_input_s output = _mapper_operation(&_standard_op);
 #endif
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    gcu_output_rgb_stage(sys_hal_core_num(),
+                         _mapper_output_rgb_mask(core_current_reportformat(), &output));
+#endif
+    return output;
 }

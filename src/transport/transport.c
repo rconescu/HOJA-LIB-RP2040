@@ -7,6 +7,9 @@
 #include <string.h>
 
 #include "board_config.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 
 #include "transport/transport_usb.h"
 #include "transport/transport_bt.h"
@@ -56,6 +59,9 @@ void _transport_connectionchange(uint8_t status)
 
         case TP_CONNECTION_DISCONNECTED:
         _tp_stat_sm.connection = TP_CONNSTAT_IDLE;
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+        gcu_output_rgb_disconnect();
+#endif
         break;
     }
 }

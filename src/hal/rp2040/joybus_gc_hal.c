@@ -22,6 +22,9 @@
 #include "devices/battery.h"
 #include "utilities/tasks.h"
 #include "utilities/autodetect.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 
 typedef enum
 {
@@ -95,6 +98,15 @@ void _gamecube_send_poll()
   pio_sm_put_blocking(GC_PIO_IN_USE, PIO_SM, ALIGNED_JOYBUS_8(out.stick_right_y));
   pio_sm_put_blocking(GC_PIO_IN_USE, PIO_SM, ALIGNED_JOYBUS_8(out.analog_trigger_l));
   pio_sm_put_blocking(GC_PIO_IN_USE, PIO_SM, ALIGNED_JOYBUS_8(out.analog_trigger_r));
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+  // Publish only the snapshot actually queued in response to a console poll.
+  uint8_t mask = (out.a ? GCU_OUTPUT_A : 0u) |
+                 (out.b ? GCU_OUTPUT_B : 0u) |
+                 (out.x ? GCU_OUTPUT_X : 0u) |
+                 (out.y ? GCU_OUTPUT_Y : 0u) |
+                 ((out.stick_left_x != 128u || out.stick_left_y != 128u) ? GCU_OUTPUT_LSTICK : 0u);
+  gcu_output_rgb_accept_mask(mask);
+#endif
 }
 
 // Set when the console sends a command we do not implement. We cannot know its

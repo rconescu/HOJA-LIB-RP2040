@@ -22,6 +22,9 @@
 #include "devices/battery.h"
 #include "utilities/settings.h"
 #include "utilities/boot.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 
 const core_params_s _core_params_default = {
     .core_report_format = CORE_REPORTFORMAT_UNDEFINED,
@@ -105,7 +108,15 @@ bool core_is_mac_blank(uint8_t mac[6])
 bool core_get_generated_report(core_report_s *out)
 {
     if(!_core_params.core_report_generator) return false;
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    const unsigned core = sys_hal_core_num();
+    gcu_output_rgb_begin(core);
+    const bool generated = _core_params.core_report_generator(out);
+    gcu_output_rgb_end(core);
+    return generated;
+#else
     return _core_params.core_report_generator(out);
+#endif
 }
 
 void core_report_tunnel_cb(const uint8_t *data, uint16_t len)
