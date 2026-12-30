@@ -20,6 +20,7 @@
 
 #include "devices/haptics.h"
 #include "utilities/settings.h"
+#include "utilities/sysmon.h"
 
 typedef struct
 {
@@ -76,6 +77,7 @@ void _transport_powercommand(uint8_t command)
     switch(command)
     {
         case TP_POWERCOMMAND_REBOOT:
+        hoja_deinit(hoja_restart);
         break;
 
         case TP_POWERCOMMAND_SHUTDOWN:
@@ -89,7 +91,7 @@ void _transport_powercommand(uint8_t command)
 #endif
 
         case TP_POWERCOMMAND_LOWPOWER:
-        // TODO
+        sysmon_set_critical_shutdown();
         break;
     }
 }
