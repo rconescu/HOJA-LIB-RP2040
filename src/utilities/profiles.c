@@ -148,6 +148,7 @@ static uint8_t _profiles_startup_durable_active;
 static uint8_t _profiles_startup_pending_active = PROFILES_COUNT;
 static bool _profiles_startup_pending;
 static webusb_session_s _profiles_startup_session;
+static uint8_t _profiles_startup_wire_version;
 #endif
 static uint8_t _profiles_names[PROFILES_COUNT][PROFILES_NAME_LEN];
 static uint8_t _profiles_dirty_mask = 0; // Profiles to store from the live settings (bit per profile)
@@ -653,6 +654,7 @@ void profiles_init(void)
     _profiles_startup_config = (startup_profiles_config_s){0};
     _profiles_startup_pending = false;
     _profiles_startup_pending_active = PROFILES_COUNT;
+    _profiles_startup_wire_version = 1u;
 #endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
     memset(&_profiles_restore, 0, sizeof(_profiles_restore));
@@ -760,10 +762,13 @@ bool profiles_startup_select(uint8_t directions, bool capture, bool reserved_mod
     return true;
 }
 
-static void _profiles_startup_reply(uint8_t op, uint8_t status, webusb_session_s session)
+static void _profiles_startup_reply(uint8_t version, uint8_t op, uint8_t status,
+                                    webusb_session_s session)
 {
-    const uint8_t out[7] = {WEBUSB_ID_GCU_STARTUP_PROFILES, 1u, op, status,
-                            _profiles_startup_config.enabled,
+    const uint8_t out[7] = {WEBUSB_ID_GCU_STARTUP_PROFILES, version, op, status,
+                            version == 1u
+                                ? (_profiles_startup_config.enabled & 0x0fu)
+                                : _profiles_startup_config.enabled,
                             _profiles_startup_config.targets, _profiles_active};
     (void)webusb_send_bulk_session(session, out, sizeof(out));
 }
@@ -772,36 +777,46 @@ void profiles_startup_webusb_session(const uint8_t *data, uint32_t size,
                                      webusb_session_s session)
 {
     if (!data || size < 3u || data[0] != WEBUSB_ID_GCU_STARTUP_PROFILES ||
-        data[1] != 1u || !webusb_session_current(session))
+        (data[1] != 1u && data[1] != 2u) || !webusb_session_current(session))
         return;
     const uint8_t op = data[2];
     if (op == 0u && size == 3u)
     {
-        _profiles_startup_reply(op, _profiles_ready && !_profiles_startup_pending ? 0u : 1u,
+        _profiles_startup_reply(data[1], op,
+                                _profiles_ready && !_profiles_startup_pending ? 0u : 1u,
                                 session);
         return;
     }
     if (op != 1u || size != 7u)
         return;
     if (!_profiles_ready || _profiles_active != _profiles_startup_durable_active ||
-        (data[5] & 0xf0u) != 0u ||
+        (data[5] & (data[1] == 1u ? 0xf0u : 0x80u)) != 0u ||
         data[3] != _profiles_startup_config.enabled ||
         data[4] != _profiles_startup_config.targets ||
         _profiles_startup_pending || _profiles_pending() ||
         _profiles_request.waiting || _profiles_request.automatic ||
         _profiles_save_reply_pending)
     {
-        _profiles_startup_reply(op, 1u, session);
+        _profiles_startup_reply(data[1], op, 1u, session);
         return;
     }
-    const startup_profiles_config_s next = {STARTUP_PROFILES_MAGIC, data[5], data[6]};
-    if (memcmp(&next, &_profiles_startup_config, sizeof(next)) == 0)
+    const startup_profiles_config_s next = {
+        data[1] == 1u ? STARTUP_PROFILES_MAGIC : STARTUP_PROFILES_MAGIC_CAPTURE,
+        data[5], data[6]};
+    if (!startup_profiles_valid(next))
     {
-        _profiles_startup_reply(op, 0u, session);
+        _profiles_startup_reply(data[1], op, 1u, session);
+        return;
+    }
+    if (next.enabled == _profiles_startup_config.enabled &&
+        next.targets == _profiles_startup_config.targets)
+    {
+        _profiles_startup_reply(data[1], op, 0u, session);
         return;
     }
     _profiles_startup_config = next;
     _profiles_startup_session = session;
+    _profiles_startup_wire_version = data[1];
     _profiles_startup_pending = true;
     _profiles_global_dirty = true; // profiles_task is the sole record writer.
     _profiles_tries = 0;
@@ -825,7 +840,8 @@ static void _profiles_startup_finish(bool success)
         }
         _profiles_global_dirty = false;
     }
-    _profiles_startup_reply(1u, success ? 0u : 2u, _profiles_startup_session);
+    _profiles_startup_reply(_profiles_startup_wire_version, 1u,
+                            success ? 0u : 2u, _profiles_startup_session);
     _profiles_startup_pending = false;
 }
 #endif

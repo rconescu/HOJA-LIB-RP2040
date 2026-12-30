@@ -682,8 +682,8 @@ void boot_init(void)
     //    means Auto.
     const autodetect_power_t power = boot_power_source();
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
-    // Capture + one D-pad direction selects a saved profile without consuming
-    // L/R + Plus recovery, Plus pairing or the other manufacturer boot chords.
+    // Capture alone or Capture + one D-pad direction selects a saved profile
+    // without consuming L/R + Plus recovery, Plus pairing or mode chords.
     const mapper_input_code_t directions[4] = {INPUT_CODE_UP, INPUT_CODE_RIGHT,
                                                INPUT_CODE_DOWN, INPUT_CODE_LEFT};
     uint8_t direction_mask = 0u;
