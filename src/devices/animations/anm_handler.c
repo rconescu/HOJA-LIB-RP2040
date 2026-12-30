@@ -7,6 +7,12 @@
 #include "hoja.h"
 
 #include "board_config.h"
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+#include "input/programming_mode.h"
+#include "hal/sys_hal.h"
+#include "devices/battery.h"
+#include "devices/fuelgauge.h"
+#endif
 #if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
 #include "output_rgb_render.h"
 #include "output_rgb_state.h"
@@ -291,6 +297,94 @@ void _notification_manager(rgb_s *output)
         output[this_idx] = notif_leds[i];
     }
 }
+
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+// Local indication runs at the RGB frame rate, never in the input/report path.
+// It uses the configured physical LED groups and yields to all manufacturer
+// notifications, power warnings and connection animations.
+static void _anm_programming_overlay(rgb_s *output, uint32_t now_us,
+                                     bool available)
+{
+    static programming_visual_event_t recent_event;
+    static uint32_t event_at_us;
+    const programming_visual_event_t next = programming_mode_take_visual_event();
+    if (next != PROGRAMMING_VISUAL_EVENT_NONE) {
+        recent_event = next;
+        event_at_us = now_us;
+    }
+    uint8_t face = 0xffu;
+    const programming_visual_state_t state = programming_mode_visual_state(&face);
+    const uint32_t age = (uint32_t)(now_us - event_at_us);
+    if (age >= 600000u) recent_event = PROGRAMMING_VISUAL_EVENT_NONE;
+    if (state == PROGRAMMING_VISUAL_IDLE &&
+        recent_event == PROGRAMMING_VISUAL_EVENT_NONE) return;
+    if (!available) return;
+
+    const hoja_config_s *board = hoja_config_get();
+    if (!board || transport_current_connection() != TP_CONNSTAT_CONNECTED)
+        return;
+    const hoja_rgb_cfg_s *layout = &board->rgb;
+    rgb_s pending;
+    if (rgb_get_notification(&pending) || rgb_get_pulsing(&pending)) return;
+    battery_status_s power = {0};
+    fuelgauge_status_s gauge = {0};
+    battery_get_status(&power);
+    fuelgauge_get_status(&gauge);
+    if (power.charging || (gauge.connected && gauge.percent <= 20u)) return;
+#if defined(HOJA_GCU_R4K_RGB_RULES) && HOJA_GCU_R4K_RGB_RULES
+    if (rgb_rules_live_context(0u) & (RGB_RULE_CONTEXT_PAIRING |
+            RGB_RULE_CONTEXT_UPDATE | RGB_RULE_CONTEXT_FAULT |
+            RGB_RULE_CONTEXT_STANDBY)) return;
+#endif
+    rgb_s color = COLOR_CYAN;
+    bool lit = ((now_us / 450000u) & 1u) == 0u;
+    if (state == PROGRAMMING_VISUAL_TURBO) color = COLOR_GREEN;
+    if (state == PROGRAMMING_VISUAL_RECORD_ARM ||
+        state == PROGRAMMING_VISUAL_RECORDING) {
+        color = COLOR_PURPLE;
+        lit = state == PROGRAMMING_VISUAL_RECORD_ARM ||
+              ((now_us / 140000u) & 1u) == 0u;
+    }
+    if (state == PROGRAMMING_VISUAL_CLEAR) {
+        color = COLOR_CYAN;
+        lit = ((now_us / 140000u) & 1u) == 0u;
+    }
+    if (recent_event != PROGRAMMING_VISUAL_EVENT_NONE) {
+        lit = ((age / 100000u) & 1u) == 0u;
+        switch (recent_event) {
+        case PROGRAMMING_VISUAL_EVENT_SAVED: color = COLOR_GREEN; break;
+        case PROGRAMMING_VISUAL_EVENT_REJECTED:
+        case PROGRAMMING_VISUAL_EVENT_STORAGE_FAILED: color = COLOR_RED; break;
+        case PROGRAMMING_VISUAL_EVENT_CANCEL: color = COLOR_PURPLE; break;
+        case PROGRAMMING_VISUAL_EVENT_EXIT: color = COLOR_BLUE; break;
+        default: color = COLOR_CYAN; break;
+        }
+    }
+    const int8_t status = layout->notification_group_index;
+    if (status >= 0 && status < RGB_MAX_GROUPS) {
+        for (unsigned i = 0; i < layout->notification_group_size &&
+                             i < RGB_MAX_LEDS_PER_GROUP; ++i) {
+            const int8_t led = rgb_led_groups[status][i];
+            if (led >= 0 && led < RGB_DRIVER_LED_COUNT)
+                output[led] = lit ? color : COLOR_BLACK;
+        }
+    }
+    if (face >= 4u || state == PROGRAMMING_VISUAL_IDLE) return;
+    for (unsigned i = 0; i < layout->key_mapping_count &&
+                         i < RGB_MAX_KEY_MAPPINGS; ++i) {
+        if (layout->key_mappings[i].input != (mapper_input_code_t)face)
+            continue;
+        const uint8_t group = layout->key_mappings[i].group;
+        if (group >= RGB_MAX_GROUPS || group == (uint8_t)status) break;
+        for (unsigned j = 0; j < RGB_MAX_LEDS_PER_GROUP; ++j) {
+            const int8_t led = rgb_led_groups[group][j];
+            if (led >= 0 && led < RGB_DRIVER_LED_COUNT)
+                output[led] = lit ? color : COLOR_BLACK;
+        }
+        break;
+    }
+}
+#endif
 
 // The LEDs that show the player: the player group (4-LED chase), else the notification group (blink)
 static bool _player_leds_get(int8_t *group_idx, uint8_t *count, bool *use_chase)
@@ -592,6 +686,11 @@ void anm_handler_tick()
 #endif
     }
 
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+    _anm_programming_overlay(_current_ani_leds, (uint32_t)sys_hal_now_us(),
+                              !_rgb_shutting_down && !_anm_idle_active && !hold);
+#endif
+
     // Process brightness/gamma
     _anm_brightness_tick();
     uint16_t brightness = _anim_brightness;
@@ -609,6 +708,9 @@ void anm_handler_tick()
     // shutdown, low-battery or charging indications. Status/Power LED is
     // excluded by the board-specific renderer in every case.
     if (!_rgb_shutting_down && !_anm_idle_active && !hold && rgb_config &&
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+        !programming_mode_active() &&
+#endif
         transport_current_connection() == TP_CONNSTAT_CONNECTED)
     {
         battery_status_s power = {0};
