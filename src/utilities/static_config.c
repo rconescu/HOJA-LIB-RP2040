@@ -53,9 +53,15 @@ deviceInfoStatic_s    device_static = {
     .snes_supported = SNES_SUPPORT,
     .joybus_supported = JOYBUS_SUPPORT,
     .mechanical_triggers_supported = MECHANICAL_TRIGGER_SUPPORT,
+    .reserved_bytes = {
 #if defined(HOJA_GCU_R4K_IDLE_POLICY) && HOJA_GCU_R4K_IDLE_POLICY
-    .reserved_bytes = {'G', 'I', 'D', '1'},
+        [0] = 'G', [1] = 'I', [2] = 'D', [3] = '1',
 #endif
+#if defined(HOJA_GCU_R4K_AUTO_USB_SETTING) && HOJA_GCU_R4K_AUTO_USB_SETTING && \
+    HHL_TUSB_DRIVER_XINPUT_ENABLE && HHL_TUSB_DRIVER_SLIPPI_ENABLE
+        [4] = 'A', [5] = 'U', [6] = 'C', [7] = '1',
+#endif
+    },
 };
 
 #define ANALOG_SUPPORTED (ALX | ALY | ARX | ARY | ALT | ART)
