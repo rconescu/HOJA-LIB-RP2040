@@ -2400,9 +2400,18 @@ static void _bt_hal_dongle_tick(void)
             _bt_hal_dongle_build();
         if (_dongle_have_report)
         {
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+            if (floss_link_set_input(DONGLE_LINK_IN_REPORT, _dongle_report,
+                                     (uint8_t)_dongle_report_len) == FLOSS_OK)
+            {
+                gcu_output_rgb_accept(sys_hal_core_num());
+                tasks_mark_sent();
+            }
+#else
             floss_link_set_input(DONGLE_LINK_IN_REPORT, _dongle_report, (uint8_t)_dongle_report_len);
             // Counted only: the next cycle starts ahead of the next build (_bt_hal_dongle_prebuild)
             tasks_mark_sent();
+#endif
         }
     }
     _dongle_built = false; // a report built for an app tick is dropped; the next one is fresh
