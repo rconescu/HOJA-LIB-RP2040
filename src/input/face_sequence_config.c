@@ -10,14 +10,16 @@ enum { STATUS_OK, STATUS_INVALID, STATUS_BUSY, STATUS_STORE_FAILED };
 
 static struct {
     atomic_uint state;
+    uint8_t version;
     uint8_t profile;
     face_sequence_s value;
     webusb_session_s session;
 } pending;
 
-static void reply(uint8_t op, uint8_t status, uint8_t profile, webusb_session_s session)
+static void reply(uint8_t version, uint8_t op, uint8_t status,
+                  uint8_t profile, webusb_session_s session)
 {
-    const uint8_t out[5] = {FACE_SEQUENCE_CONFIG_ID, FACE_SEQUENCE_CONFIG_VERSION,
+    const uint8_t out[5] = {FACE_SEQUENCE_CONFIG_ID, version,
                             op, status, profile};
     (void)webusb_send_bulk_session(session, out, sizeof(out));
 }
@@ -62,40 +64,50 @@ void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
     if (!webusb_session_current(session)) return;
     const uint8_t op = data && size > 2 ? data[2] : 0xffu;
     const uint8_t profile = data && size > 3 ? data[3] : 0xffu;
+    const uint8_t version = data && size > 1 ? data[1] : 0xffu;
     if (!data || size < 4 || data[0] != FACE_SEQUENCE_CONFIG_ID ||
-        data[1] != FACE_SEQUENCE_CONFIG_VERSION || profile >= FACE_SEQUENCE_PROFILE_COUNT) {
-        reply(op, STATUS_INVALID, profile, session);
+        (version != FACE_SEQUENCE_CONFIG_VERSION &&
+         version != FACE_SEQUENCE_CONFIG_EXTENDED_VERSION) ||
+        profile >= FACE_SEQUENCE_PROFILE_COUNT) {
+        reply(version, op, STATUS_INVALID, profile, session);
         return;
     }
     if (op == FACE_SEQUENCE_CONFIG_READ && size == 4) {
         face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT];
         if (!face_sequence_runtime_get(profiles)) {
-            reply(op, STATUS_STORE_FAILED, profile, session);
+            reply(version, op, STATUS_STORE_FAILED, profile, session);
+            return;
+        }
+        if (version == FACE_SEQUENCE_CONFIG_VERSION &&
+            profiles[profile].reserved == FACE_SEQUENCE_EXTENDED_FORMAT) {
+            reply(version, op, STATUS_INVALID, profile, session);
             return;
         }
         uint8_t out[5u + sizeof(face_sequence_s)] = {
-            FACE_SEQUENCE_CONFIG_ID, FACE_SEQUENCE_CONFIG_VERSION,
+            FACE_SEQUENCE_CONFIG_ID, version,
             FACE_SEQUENCE_CONFIG_READ, STATUS_OK, profile};
         encode(&out[5], &profiles[profile]);
         (void)webusb_send_bulk_session(session, out, sizeof(out));
         return;
     }
     if (op != FACE_SEQUENCE_CONFIG_SET || size != 4u + sizeof(face_sequence_s)) {
-        reply(op, STATUS_INVALID, profile, session);
+        reply(version, op, STATUS_INVALID, profile, session);
         return;
     }
     face_sequence_s value = decode(&data[4]);
-    if (!face_sequence_valid(&value, profile)) {
-        reply(op, STATUS_INVALID, profile, session);
+    if (!face_sequence_valid(&value, profile) ||
+        (version == FACE_SEQUENCE_CONFIG_VERSION && value.reserved)) {
+        reply(version, op, STATUS_INVALID, profile, session);
         return;
     }
     unsigned expected = CONTROL_IDLE;
     if (!atomic_compare_exchange_strong_explicit(&pending.state, &expected, CONTROL_WRITING,
                                                   memory_order_acq_rel, memory_order_acquire)) {
-        reply(op, STATUS_BUSY, profile, session);
+        reply(version, op, STATUS_BUSY, profile, session);
         return;
     }
     pending.profile = profile;
+    pending.version = version;
     pending.value = value;
     pending.session = session;
     atomic_store_explicit(&pending.state, CONTROL_QUEUED, memory_order_release);
@@ -108,6 +120,7 @@ bool face_sequence_config_task(void)
                                                   memory_order_acq_rel, memory_order_acquire))
         return false;
     const uint8_t profile = pending.profile;
+    const uint8_t version = pending.version;
     const webusb_session_s session = pending.session;
     if (!webusb_session_current(session)) {
         atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
@@ -125,7 +138,7 @@ bool face_sequence_config_task(void)
             status = STATUS_STORE_FAILED;
     }
     atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
-    reply(FACE_SEQUENCE_CONFIG_SET, status, profile, session);
+    reply(version, FACE_SEQUENCE_CONFIG_SET, status, profile, session);
     return true;
 }
 
@@ -136,7 +149,8 @@ void face_sequence_config_fail_pending(void)
                                                   memory_order_acq_rel, memory_order_acquire))
         return;
     const uint8_t profile = pending.profile;
+    const uint8_t version = pending.version;
     const webusb_session_s session = pending.session;
     atomic_store_explicit(&pending.state, CONTROL_IDLE, memory_order_release);
-    reply(FACE_SEQUENCE_CONFIG_SET, STATUS_STORE_FAILED, profile, session);
+    reply(version, FACE_SEQUENCE_CONFIG_SET, STATUS_STORE_FAILED, profile, session);
 }

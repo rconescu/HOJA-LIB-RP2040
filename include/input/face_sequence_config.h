@@ -9,6 +9,7 @@
 // Commands never change the nine manufacturer configuration blocks.
 #define FACE_SEQUENCE_CONFIG_ID 0xB5u
 #define FACE_SEQUENCE_CONFIG_VERSION 1u
+#define FACE_SEQUENCE_CONFIG_EXTENDED_VERSION 2u
 #define FACE_SEQUENCE_CONFIG_READ 0u
 #define FACE_SEQUENCE_CONFIG_SET 1u
 

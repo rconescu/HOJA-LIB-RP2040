@@ -8,17 +8,26 @@
 #define FACE_SEQUENCE_MAX_STEPS 8u
 #define FACE_SEQUENCE_MASK 0x0fu
 #define FACE_SEQUENCE_MAX_TOTAL_MS 2000u
+#define FACE_SEQUENCE_SWITCH_OUTPUT_MASK 0x0fffu
+#define FACE_SEQUENCE_EXTENDED_FORMAT 2u
+
+// Switch output bits are compact, but the mapped input enum has an analog
+// trigger slot between digital ZL and ZR.
+static inline unsigned face_sequence_output_code(unsigned bit)
+{
+    return bit == 11u ? INPUT_CODE_RT : bit;
+}
 
 typedef struct {
     uint8_t face_mask;
-    uint8_t reserved;
+    uint8_t reserved; // Extended format: high byte of Switch output mask.
     uint16_t duration_ms;
 } face_sequence_step_s;
 
 typedef struct {
     uint8_t trigger_mask;
     uint8_t count;
-    uint16_t reserved;
+    uint16_t reserved; // 0: legacy face-only; 2: Switch-safe output mask.
     face_sequence_step_s steps[FACE_SEQUENCE_MAX_STEPS];
 } face_sequence_s;
 
@@ -41,5 +50,11 @@ void face_sequence_reset(face_sequence_state_s *state);
 void face_sequence_apply(face_sequence_state_s *state, const face_sequence_s *sequence,
                          uint8_t profile, bool connected, uint64_t now_us,
                          mapper_input_s *mapped);
+// Extended profiles can output A/B/X/Y, D-pad, L/R and ZL/ZR only in Switch
+// mode. They leave all mapped input unchanged in other report formats.
+void face_sequence_apply_switch(face_sequence_state_s *state,
+                                const face_sequence_s *sequence, uint8_t profile,
+                                bool connected, uint64_t now_us,
+                                mapper_input_s *mapped);
 
 #endif

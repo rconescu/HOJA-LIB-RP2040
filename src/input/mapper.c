@@ -1499,8 +1499,12 @@ mapper_input_s mapper_get_input()
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
     // Sequence outputs are applied after turbo so synthetic presses cannot
     // inadvertently start or inherit a turbo phase.
-    face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
-                                automation_allowed, sys_hal_now_us(), &output);
+    if (core_current_reportformat() == CORE_REPORTFORMAT_SWPRO)
+        face_sequence_runtime_apply_switch((uint8_t)sys_hal_core_num(), profiles_active_index(),
+                                           automation_allowed, sys_hal_now_us(), &output);
+    else
+        face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
+                                    automation_allowed, sys_hal_now_us(), &output);
 #endif
     return output;
 #else

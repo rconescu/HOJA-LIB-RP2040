@@ -11,6 +11,7 @@
 
 #define FACE_SEQUENCE_RECORD_MAGIC 0x51534546u // FESQ, little endian
 #define FACE_SEQUENCE_RECORD_VERSION 1u
+#define FACE_SEQUENCE_RECORD_EXTENDED_VERSION 2u
 #define FACE_SEQUENCE_WORDS (sizeof(face_sequence_s) / sizeof(uint32_t))
 
 typedef struct {
@@ -45,6 +46,14 @@ static bool all_valid(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT
     return true;
 }
 
+static bool has_extended(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
+{
+    for (unsigned i = 0; i < FACE_SEQUENCE_PROFILE_COUNT; ++i)
+        if (profiles[i].reserved == FACE_SEQUENCE_EXTENDED_FORMAT)
+            return true;
+    return false;
+}
+
 static void publish(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
     atomic_fetch_add_explicit(&generation, 1, memory_order_seq_cst);
@@ -66,9 +75,11 @@ void face_sequence_runtime_init(void)
     if (stored && len == sizeof(face_sequence_record_s)) {
         face_sequence_record_s record;
         memcpy(&record, stored, sizeof(record));
-        if (record.magic == FACE_SEQUENCE_RECORD_MAGIC &&
-            record.version == FACE_SEQUENCE_RECORD_VERSION && !record.reserved &&
-            all_valid(record.profiles))
+        if (record.magic == FACE_SEQUENCE_RECORD_MAGIC && !record.reserved &&
+            (record.version == FACE_SEQUENCE_RECORD_VERSION ||
+             record.version == FACE_SEQUENCE_RECORD_EXTENDED_VERSION) &&
+            all_valid(record.profiles) &&
+            (record.version != FACE_SEQUENCE_RECORD_VERSION || !has_extended(record.profiles)))
             memcpy(profiles, record.profiles, sizeof(profiles));
         else
             supported = false;
@@ -85,7 +96,8 @@ bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PRO
         !all_valid(profiles))
         return false;
     face_sequence_record_s record = {.magic = FACE_SEQUENCE_RECORD_MAGIC,
-                                     .version = FACE_SEQUENCE_RECORD_VERSION};
+        .version = has_extended(profiles) ? FACE_SEQUENCE_RECORD_EXTENDED_VERSION :
+                                            FACE_SEQUENCE_RECORD_VERSION};
     memcpy(record.profiles, profiles, sizeof(record.profiles));
     uint32_t len = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_FACE_SEQUENCE, &len);
@@ -118,8 +130,8 @@ bool face_sequence_runtime_get(face_sequence_s profiles[FACE_SEQUENCE_PROFILE_CO
     return false;
 }
 
-void face_sequence_runtime_apply(uint8_t core, uint8_t profile, bool connected,
-                                 uint64_t now_us, mapper_input_s *mapped)
+static void runtime_apply(uint8_t core, uint8_t profile, bool connected,
+                          bool switch_mode, uint64_t now_us, mapper_input_s *mapped)
 {
     if (!mapped || core >= 2)
         return;
@@ -160,22 +172,41 @@ void face_sequence_runtime_apply(uint8_t core, uint8_t profile, bool connected,
         face_sequence_apply(state, &cached_sequence[core], profile, connected, now_us, mapped);
         return;
     }
-    uint16_t original_inputs[4];
-    bool original_presses[4];
-    for (unsigned i = 0; i < 4; ++i) {
-        original_inputs[i] = mapped->inputs[i];
-        original_presses[i] = mapped->presses[i];
+    const unsigned outputs = cached_sequence[core].reserved == FACE_SEQUENCE_EXTENDED_FORMAT ? 12u : 4u;
+    uint16_t original_inputs[12];
+    bool original_presses[12];
+    for (unsigned i = 0; i < outputs; ++i) {
+        const unsigned code = face_sequence_output_code(i);
+        original_inputs[i] = mapped->inputs[code];
+        original_presses[i] = mapped->presses[code];
     }
-    face_sequence_apply(state, &cached_sequence[core], profile, connected, now_us, mapped);
+    if (switch_mode)
+        face_sequence_apply_switch(state, &cached_sequence[core], profile, connected, now_us, mapped);
+    else
+        face_sequence_apply(state, &cached_sequence[core], profile, connected, now_us, mapped);
     if (atomic_load_explicit(&generation, memory_order_seq_cst) != before) {
         // Publication overlapped the report. Restore the pre-sequence mapped
         // face output, including any physical turbo phase, and rearm on release.
-        for (unsigned i = 0; i < 4; ++i) {
-            mapped->inputs[i] = original_inputs[i];
-            mapped->presses[i] = original_presses[i];
+        for (unsigned i = 0; i < outputs; ++i) {
+            const unsigned code = face_sequence_output_code(i);
+            mapped->inputs[code] = original_inputs[i];
+            mapped->presses[code] = original_presses[i];
         }
         face_sequence_reset(state);
     }
+}
+
+void face_sequence_runtime_apply(uint8_t core, uint8_t profile, bool connected,
+                                 uint64_t now_us, mapper_input_s *mapped)
+{
+    runtime_apply(core, profile, connected, false, now_us, mapped);
+}
+
+void face_sequence_runtime_apply_switch(uint8_t core, uint8_t profile,
+                                        bool connected, uint64_t now_us,
+                                        mapper_input_s *mapped)
+{
+    runtime_apply(core, profile, connected, true, now_us, mapped);
 }
 
 #endif
