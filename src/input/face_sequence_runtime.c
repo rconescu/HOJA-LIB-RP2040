@@ -12,6 +12,7 @@
 #define FACE_SEQUENCE_RECORD_MAGIC 0x51534546u // FESQ, little endian
 #define FACE_SEQUENCE_RECORD_VERSION 1u
 #define FACE_SEQUENCE_RECORD_EXTENDED_VERSION 2u
+#define FACE_SEQUENCE_RECORD_SINGLE_TRIGGER_VERSION 3u
 #define FACE_SEQUENCE_WORDS (sizeof(face_sequence_s) / sizeof(uint32_t))
 
 typedef struct {
@@ -46,12 +47,13 @@ static bool all_valid(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT
     return true;
 }
 
-static bool has_extended(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
+static uint16_t required_record_version(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
+    uint16_t version = FACE_SEQUENCE_RECORD_VERSION;
     for (unsigned i = 0; i < FACE_SEQUENCE_PROFILE_COUNT; ++i)
-        if (profiles[i].reserved == FACE_SEQUENCE_EXTENDED_FORMAT)
-            return true;
-    return false;
+        if (profiles[i].reserved > version)
+            version = profiles[i].reserved;
+    return version;
 }
 
 static void publish(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
@@ -77,9 +79,10 @@ void face_sequence_runtime_init(void)
         memcpy(&record, stored, sizeof(record));
         if (record.magic == FACE_SEQUENCE_RECORD_MAGIC && !record.reserved &&
             (record.version == FACE_SEQUENCE_RECORD_VERSION ||
-             record.version == FACE_SEQUENCE_RECORD_EXTENDED_VERSION) &&
+             record.version == FACE_SEQUENCE_RECORD_EXTENDED_VERSION ||
+             record.version == FACE_SEQUENCE_RECORD_SINGLE_TRIGGER_VERSION) &&
             all_valid(record.profiles) &&
-            (record.version != FACE_SEQUENCE_RECORD_VERSION || !has_extended(record.profiles)))
+            record.version >= required_record_version(record.profiles))
             memcpy(profiles, record.profiles, sizeof(profiles));
         else
             supported = false;
@@ -96,8 +99,7 @@ bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PRO
         !all_valid(profiles))
         return false;
     face_sequence_record_s record = {.magic = FACE_SEQUENCE_RECORD_MAGIC,
-        .version = has_extended(profiles) ? FACE_SEQUENCE_RECORD_EXTENDED_VERSION :
-                                            FACE_SEQUENCE_RECORD_VERSION};
+        .version = required_record_version(profiles)};
     memcpy(record.profiles, profiles, sizeof(record.profiles));
     uint32_t len = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_FACE_SEQUENCE, &len);
@@ -172,7 +174,7 @@ static void runtime_apply(uint8_t core, uint8_t profile, bool connected,
         face_sequence_apply(state, &cached_sequence[core], profile, connected, now_us, mapped);
         return;
     }
-    const unsigned outputs = cached_sequence[core].reserved == FACE_SEQUENCE_EXTENDED_FORMAT ? 12u : 4u;
+    const unsigned outputs = cached_sequence[core].reserved >= FACE_SEQUENCE_EXTENDED_FORMAT ? 12u : 4u;
     uint16_t original_inputs[12];
     bool original_presses[12];
     for (unsigned i = 0; i < outputs; ++i) {

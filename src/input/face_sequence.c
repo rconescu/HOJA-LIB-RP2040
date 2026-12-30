@@ -7,13 +7,15 @@
 bool face_sequence_valid(const face_sequence_s *sequence, uint8_t profile)
 {
     if (!sequence || profile >= 4 ||
-        (sequence->reserved && sequence->reserved != FACE_SEQUENCE_EXTENDED_FORMAT))
+        (sequence->reserved && sequence->reserved != FACE_SEQUENCE_EXTENDED_FORMAT &&
+         sequence->reserved != FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT))
         return false;
     if (sequence->count == 0 && (sequence->trigger_mask || sequence->reserved))
         return false;
     if (sequence->count && (profile == 0 || sequence->count > FACE_SEQUENCE_MAX_STEPS ||
         (sequence->trigger_mask & ~FACE_SEQUENCE_MASK) ||
-        __builtin_popcount((unsigned)sequence->trigger_mask) != 2))
+        __builtin_popcount((unsigned)sequence->trigger_mask) !=
+            (sequence->reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT ? 1 : 2)))
         return false;
     uint32_t total_ms = 0;
     for (uint8_t i = 0; i < sequence->count; ++i) {
@@ -22,7 +24,7 @@ bool face_sequence_valid(const face_sequence_s *sequence, uint8_t profile)
                           ((uint16_t)step->reserved << 8);
         if (step->duration_ms < 20 || step->duration_ms > 500)
             return false;
-        if (sequence->reserved == FACE_SEQUENCE_EXTENDED_FORMAT) {
+        if (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT) {
             // The D-pad cannot press opposing directions in one report.
             if ((output & ~FACE_SEQUENCE_SWITCH_OUTPUT_MASK) ||
                 (output & (1u << 4) && output & (1u << 5)) ||
@@ -69,7 +71,7 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
     state->connected = connected;
     state->last_us = now_us;
     if (!connected || !face_sequence_valid(sequence, profile) || !sequence->count ||
-        (sequence->reserved == FACE_SEQUENCE_EXTENDED_FORMAT && !switch_mode)) {
+        (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT && !switch_mode)) {
         state->active = false;
         state->rearm_required = true;
         state->consumed = false;
@@ -82,7 +84,7 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
         state->consumed = false;
     }
     bool other_input = false;
-    if (sequence->reserved == FACE_SEQUENCE_EXTENDED_FORMAT) {
+    if (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT) {
         for (unsigned i = 4; i < 12; ++i)
             other_input |= mapped->presses[face_sequence_output_code(i)];
         // System controls and analog trigger travel cancel, but are never
@@ -124,7 +126,7 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
     }
     // The trigger is the only physical face input that this opt-in engine
     // suppresses. Other mapped inputs are never changed.
-    const unsigned outputs = sequence->reserved == FACE_SEQUENCE_EXTENDED_FORMAT ? 12u : 4u;
+    const unsigned outputs = sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT ? 12u : 4u;
     for (unsigned i = 0; i < outputs; ++i) {
         const uint16_t bit = (uint16_t)(1u << i);
         if (!(trigger & bit) && !(output & bit))

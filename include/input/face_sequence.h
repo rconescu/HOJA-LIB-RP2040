@@ -10,6 +10,10 @@
 #define FACE_SEQUENCE_MAX_TOTAL_MS 2000u
 #define FACE_SEQUENCE_SWITCH_OUTPUT_MASK 0x0fffu
 #define FACE_SEQUENCE_EXTENDED_FORMAT 2u
+// V3 retains the same 36-byte record and Switch-safe outputs, but allows a
+// single face trigger for on-controller assignment. Older formats keep their
+// original two-face chord rule.
+#define FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT 3u
 
 // Switch output bits are compact, but the mapped input enum has an analog
 // trigger slot between digital ZL and ZR.

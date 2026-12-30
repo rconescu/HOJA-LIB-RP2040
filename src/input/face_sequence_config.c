@@ -67,7 +67,8 @@ void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
     const uint8_t version = data && size > 1 ? data[1] : 0xffu;
     if (!data || size < 4 || data[0] != FACE_SEQUENCE_CONFIG_ID ||
         (version != FACE_SEQUENCE_CONFIG_VERSION &&
-         version != FACE_SEQUENCE_CONFIG_EXTENDED_VERSION) ||
+         version != FACE_SEQUENCE_CONFIG_EXTENDED_VERSION &&
+         version != FACE_SEQUENCE_CONFIG_SINGLE_TRIGGER_VERSION) ||
         profile >= FACE_SEQUENCE_PROFILE_COUNT) {
         reply(version, op, STATUS_INVALID, profile, session);
         return;
@@ -78,8 +79,9 @@ void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
             reply(version, op, STATUS_STORE_FAILED, profile, session);
             return;
         }
-        if (version == FACE_SEQUENCE_CONFIG_VERSION &&
-            profiles[profile].reserved == FACE_SEQUENCE_EXTENDED_FORMAT) {
+        if ((version == FACE_SEQUENCE_CONFIG_VERSION && profiles[profile].reserved) ||
+            (version == FACE_SEQUENCE_CONFIG_EXTENDED_VERSION &&
+             profiles[profile].reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT)) {
             reply(version, op, STATUS_INVALID, profile, session);
             return;
         }
@@ -96,7 +98,9 @@ void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
     }
     face_sequence_s value = decode(&data[4]);
     if (!face_sequence_valid(&value, profile) ||
-        (version == FACE_SEQUENCE_CONFIG_VERSION && value.reserved)) {
+        (version == FACE_SEQUENCE_CONFIG_VERSION && value.reserved) ||
+        (version == FACE_SEQUENCE_CONFIG_EXTENDED_VERSION &&
+         value.reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT)) {
         reply(version, op, STATUS_INVALID, profile, session);
         return;
     }
