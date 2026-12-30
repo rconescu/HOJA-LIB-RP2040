@@ -55,7 +55,11 @@ deviceInfoStatic_s    device_static = {
     .mechanical_triggers_supported = MECHANICAL_TRIGGER_SUPPORT,
     .reserved_bytes = {
 #if defined(HOJA_GCU_R4K_IDLE_POLICY) && HOJA_GCU_R4K_IDLE_POLICY
+#if defined(HOJA_GCU_R4K_DISCONNECT_TIMEOUT) && HOJA_GCU_R4K_DISCONNECT_TIMEOUT
+        [0] = 'G', [1] = 'I', [2] = 'D', [3] = '2',
+#else
         [0] = 'G', [1] = 'I', [2] = 'D', [3] = '1',
+#endif
 #endif
 #if defined(HOJA_GCU_R4K_AUTO_USB_SETTING) && HOJA_GCU_R4K_AUTO_USB_SETTING && \
     HHL_TUSB_DRIVER_XINPUT_ENABLE && HHL_TUSB_DRIVER_SLIPPI_ENABLE

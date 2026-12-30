@@ -1,18 +1,37 @@
 #ifndef HOJA_IDLE_POLICY_H
 #define HOJA_IDLE_POLICY_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // The existing gamepadConfig_s.reserved[11] carries this optional extension.
-// All-zero/unknown data keeps the manufacturer's five-minute lighting idle.
-// Battery shutdown, ship mode and powered standby do not use this value.
+// GID1 is lighting only. GID2 retains that timer and adds an opt-in timeout
+// for an unpaired/disconnected controller on battery power. Unknown data
+// keeps manufacturer lighting timing and disables the optional shutdown.
+// Low-voltage protection, manual ship mode and powered standby are separate.
 #define IDLE_POLICY_DEFAULT_SECONDS 300u
+
+static inline bool idle_policy_marker(const uint8_t reserved[11])
+{
+    return reserved && reserved[0] == 'G' && reserved[1] == 'I' &&
+        reserved[2] == 'D' && (reserved[3] == '1' || reserved[3] == '2');
+}
+
+static inline uint16_t idle_policy_disconnected_shutdown_seconds(const uint8_t reserved[11])
+{
+    if (!idle_policy_marker(reserved) || reserved[3] != '2' || reserved[10] ||
+        reserved[9] != (uint8_t)(reserved[8] ^ 0xffu))
+        return 0;
+    uint8_t minutes = reserved[8];
+    return minutes == 5u || minutes == 10u || minutes == 20u || minutes == 30u ?
+        (uint16_t)minutes * 60u : 0;
+}
 
 static inline uint16_t idle_policy_seconds(const uint8_t reserved[11])
 {
-    if (!reserved || reserved[0] != 'G' || reserved[1] != 'I' ||
-        reserved[2] != 'D' || reserved[3] != '1' ||
-        reserved[8] || reserved[9] || reserved[10])
+    if (!idle_policy_marker(reserved) ||
+        (reserved[3] == '1' && (reserved[8] || reserved[9] || reserved[10])) ||
+        (reserved[3] == '2' && reserved[10]))
         return IDLE_POLICY_DEFAULT_SECONDS;
     uint16_t seconds = (uint16_t)reserved[4] | ((uint16_t)reserved[5] << 8);
     uint16_t check = (uint16_t)reserved[6] | ((uint16_t)reserved[7] << 8);
