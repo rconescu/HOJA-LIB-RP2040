@@ -26,8 +26,10 @@ static atomic_uint edit_result;
 static uint16_t previous_buttons;
 static bool editor_armed;
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
-typedef enum { RECORD_IDLE, RECORD_ARMING, RECORD_WAIT_NEUTRAL, RECORD_ACTIVE } record_phase_t;
+typedef enum { RECORD_IDLE, RECORD_ARMING, RECORD_WAIT_NEUTRAL,
+               RECORD_ACTIVE, RECORD_WAIT_RELEASE } record_phase_t;
 static record_phase_t record_phase;
+static bool record_clear;
 static programming_recorder_s recorder;
 static uint32_t record_held_at_us;
 static uint8_t record_face;
@@ -41,6 +43,22 @@ static void record_cancel(void)
 {
     programming_recorder_cancel(&recorder);
     record_phase = RECORD_IDLE;
+    record_clear = false;
+}
+
+static bool queue_sequence(const face_sequence_s *sequence, uint8_t profile)
+{
+    unsigned empty = 0;
+    if (!atomic_compare_exchange_strong_explicit(&pending_sequence_state,
+            &empty, 1u, memory_order_acq_rel, memory_order_acquire)) {
+        atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,
+                              memory_order_release);
+        return false;
+    }
+    pending_sequence = *sequence;
+    pending_sequence_profile = profile;
+    atomic_store_explicit(&pending_sequence_state, 2u, memory_order_release);
+    return true;
 }
 
 static bool record_buttons(const mapper_input_s *input, uint16_t *mask)
@@ -66,9 +84,12 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
                           unsigned held_inputs)
 {
     if (record_phase == RECORD_IDLE) {
-        if (!input->presses[INPUT_CODE_LB] || held_inputs != 2u) return false;
+        if (held_inputs != 2u ||
+            (!input->presses[INPUT_CODE_LB] &&
+             !input->presses[INPUT_CODE_RB])) return false;
         for (uint8_t face = 0; face < 4u; ++face) {
             if (input->presses[face]) {
+                record_clear = input->presses[INPUT_CODE_RB];
                 record_face = face;
                 record_profile = profiles_active_index();
                 record_held_at_us = now_us;
@@ -79,13 +100,28 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
         return false;
     }
     if (record_phase == RECORD_ARMING) {
-        if (held_inputs != 2u || !input->presses[INPUT_CODE_LB] ||
+        if (held_inputs != 2u ||
+            !input->presses[record_clear ? INPUT_CODE_RB : INPUT_CODE_LB] ||
             !input->presses[record_face]) {
             record_cancel();
             return true;
         }
-        if ((uint32_t)(now_us - record_held_at_us) >= 1000000u)
-            record_phase = RECORD_WAIT_NEUTRAL;
+        if ((uint32_t)(now_us - record_held_at_us) >= 1000000u) {
+            if (record_clear) {
+                if (record_profile != 0u) {
+                    face_sequence_s empty = {0};
+                    (void)queue_sequence(&empty, record_profile);
+                } else
+                    atomic_store_explicit(&edit_result,
+                        PROGRAMMING_MODE_RESULT_REJECTED, memory_order_release);
+                record_phase = RECORD_WAIT_RELEASE;
+            } else
+                record_phase = RECORD_WAIT_NEUTRAL;
+        }
+        return true;
+    }
+    if (record_phase == RECORD_WAIT_RELEASE) {
+        if (!held_inputs) record_cancel();
         return true;
     }
     if (record_phase == RECORD_WAIT_NEUTRAL) {
@@ -117,16 +153,7 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
         return true;
     }
     if (!recorder.active) {
-        unsigned empty = 0;
-        if (atomic_compare_exchange_strong_explicit(&pending_sequence_state,
-                &empty, 1u, memory_order_acq_rel, memory_order_acquire)) {
-            pending_sequence = recorder.sequence;
-            pending_sequence_profile = record_profile;
-            atomic_store_explicit(&pending_sequence_state, 2u,
-                                  memory_order_release);
-        } else
-            atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,
-                                  memory_order_release);
+        (void)queue_sequence(&recorder.sequence, record_profile);
         record_cancel();
     }
     return true;
