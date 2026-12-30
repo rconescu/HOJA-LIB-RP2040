@@ -57,6 +57,9 @@ if(HOJA_GCU_R4K_PROGRAMMING_MODE)
   list(APPEND HOJA_COMMON_SOURCES
     ${HOJA_LIB_ROOT}/src/input/programming_chord.c
     ${HOJA_LIB_ROOT}/src/input/programming_mode.c)
+  if(HOJA_GCU_R4K_TURBO)
+    list(APPEND HOJA_COMMON_SOURCES ${HOJA_LIB_ROOT}/src/input/programming_turbo_edit.c)
+  endif()
 endif()
 
 if(HOJA_GCU_R4K_TURBO)

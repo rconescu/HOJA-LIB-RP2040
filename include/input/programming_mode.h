@@ -11,5 +11,16 @@ bool programming_mode_take_config_request(void);
 bool programming_mode_intercepts_config(void);
 bool programming_mode_active(void);
 void programming_mode_reset(void);
+// Called only by the settings task; never writes flash from the input core.
+// Returns true when it consumed an edit (including a rejected one).
+bool programming_mode_task(void);
+
+typedef enum {
+    PROGRAMMING_MODE_RESULT_NONE,
+    PROGRAMMING_MODE_RESULT_SAVED,
+    PROGRAMMING_MODE_RESULT_REJECTED,
+    PROGRAMMING_MODE_RESULT_STORAGE_FAILED,
+} programming_mode_result_t;
+programming_mode_result_t programming_mode_take_result(void);
 
 #endif

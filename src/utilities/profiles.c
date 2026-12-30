@@ -11,6 +11,9 @@
 #include "input/imu.h"
 #include "usb/webusb.h"
 #include "utilities/settings.h"
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+#include "input/programming_mode.h"
+#endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
 #include "utilities/crc32.h"
 #endif
@@ -949,6 +952,13 @@ void profiles_task(uint64_t now_us)
 #endif
         return;
     }
+
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+    // One atomic automation record per tick only when no profile write or app
+    // request is pending. This never runs on the input/report core.
+    if (!_profiles_pending() && !_profiles_request.waiting &&
+        programming_mode_task()) return;
+#endif
 
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
     if (!_profiles_request.waiting && !_profiles_request.automatic && !_profiles_pending()
