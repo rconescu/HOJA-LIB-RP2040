@@ -1,6 +1,7 @@
 #include "utilities/settings.h"
 #include "utilities/autodetect.h"
 #include "hoja.h"
+#include "board_config.h"
 
 #include "hal/mutex_hal.h"
 #include "hal/sys_hal.h"
@@ -23,6 +24,7 @@
 #include "input/imu.h"
 #include "input/mapper.h"
 #include "input/hover.h"
+#include "input/idle_policy.h"
 #include "input/macros/macro_tourney.h"
 #include "utilities/tasks.h"
 #include "devices/haptics.h"
@@ -136,6 +138,10 @@ void settings_init()
         settings_auto_order_defaults();
         settings_commit_blocks();
     }
+
+#if defined(HOJA_GCU_R4K_IDLE_POLICY) && HOJA_GCU_R4K_IDLE_POLICY
+    idle_policy_bootstrap(gamepad_config->reserved);
+#endif
 
     // Init User config
     if(user_config->user_config_version != CFG_BLOCK_USER_VERSION)

@@ -1,12 +1,13 @@
 #include "input/idle_manager.h"
+#include "input/idle_policy.h"
 
 #include "devices/battery.h"
 #include "devices/rgb.h"
 
 #include "hoja.h"
+#include "board_config.h"
+#include "utilities/settings.h"
 
-#define IDLE_ACTIVATION_TIME_SECONDS 5 * 60 // 5 mins
-#define IDLE_ACTIVATION_TIME_US (IDLE_ACTIVATION_TIME_SECONDS * 1000 * 1000)
 
 volatile bool _reset_state = false;
 bool _idle_active = false;
@@ -48,7 +49,15 @@ void idle_manager_task(uint64_t timestamp)
         return;
     }
 
-    if (!_idle_active && (timestamp - last_activity_us >= IDLE_ACTIVATION_TIME_US))
+    // Called once per second. No flash reads, allocation or work on the
+    // report path. Unknown extension bytes retain the original timeout.
+    uint16_t timeout_seconds = IDLE_POLICY_DEFAULT_SECONDS;
+#if defined(HOJA_GCU_R4K_IDLE_POLICY) && HOJA_GCU_R4K_IDLE_POLICY
+    if (gamepad_config)
+        timeout_seconds = idle_policy_seconds(gamepad_config->reserved);
+#endif
+    if (!_idle_active &&
+        (timestamp - last_activity_us >= (uint64_t)timeout_seconds * 1000000u))
     {
         _idle_active = true;
         rgb_set_idle(true);

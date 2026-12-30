@@ -52,7 +52,10 @@ deviceInfoStatic_s    device_static = {
     .fw_version     = FIRMWARE_VERSION_TIMESTAMP,
     .snes_supported = SNES_SUPPORT,
     .joybus_supported = JOYBUS_SUPPORT,
-    .mechanical_triggers_supported = MECHANICAL_TRIGGER_SUPPORT
+    .mechanical_triggers_supported = MECHANICAL_TRIGGER_SUPPORT,
+#if defined(HOJA_GCU_R4K_IDLE_POLICY) && HOJA_GCU_R4K_IDLE_POLICY
+    .reserved_bytes = {'G', 'I', 'D', '1'},
+#endif
 };
 
 #define ANALOG_SUPPORTED (ALX | ALY | ARX | ARY | ALT | ART)
