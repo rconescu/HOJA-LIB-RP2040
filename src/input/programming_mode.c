@@ -447,11 +447,24 @@ bool programming_mode_task(void)
             return false;
         face_sequence_s all[FACE_SEQUENCE_PROFILE_COUNT];
         const uint8_t profile = pending_sequence_profile;
-        const face_sequence_s staged = pending_sequence;
+        face_sequence_s staged = pending_sequence;
         programming_mode_result_t result = PROGRAMMING_MODE_RESULT_REJECTED;
+        bool mapped_trigger = face_sequence_valid(&staged, profile);
+        if (staged.count && mapped_trigger) {
+            const uint8_t source = staged.reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT ?
+                (uint8_t)__builtin_ctz((unsigned)staged.trigger_mask) : staged.trigger_mask;
+            uint8_t output_bit = 0;
+            mapped_trigger = profiles_programming_macro_trigger(profile, source, &output_bit);
+            if (mapped_trigger) {
+                staged.reserved = output_bit < 4u ? FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT :
+                    FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT;
+                staged.trigger_mask = output_bit < 4u ? (uint8_t)(1u << output_bit) :
+                    output_bit;
+            }
+        }
         if (atomic_load_explicit(&active, memory_order_acquire) &&
             profile == profiles_active_index() &&
-            face_sequence_valid(&staged, profile) &&
+            mapped_trigger && face_sequence_valid(&staged, profile) &&
             face_sequence_runtime_get(all)) {
             all[profile] = staged;
             result = face_sequence_runtime_save(all) ? PROGRAMMING_MODE_RESULT_SAVED :

@@ -481,6 +481,24 @@ static bool _programming_remap_button(uint8_t code)
     return code <= INPUT_CODE_RB;
 }
 
+bool profiles_programming_macro_trigger(uint8_t profile, uint8_t source,
+    uint8_t *output_bit)
+{
+    if (!output_bit || !_profiles_ready || profile != _profiles_active ||
+        source > INPUT_CODE_RIGHT || !input_config ||
+        input_config->input_config_version != CFG_BLOCK_INPUT_VERSION ||
+        core_current_reportformat() != CORE_REPORTFORMAT_SWPRO)
+        return false;
+    const inputConfigSlot_s *slot = &input_config->input_profile_switch[source];
+    // Do not guess the behavior of analog, disabled or manufacturer-defined
+    // advanced routes. Digital trigger stages need their own suppression.
+    if (slot->output_mode != 0u || slot->output_code < SWITCH_CODE_A ||
+        slot->output_code > SWITCH_CODE_R)
+        return false;
+    *output_bit = (uint8_t)slot->output_code;
+    return true;
+}
+
 profiles_remap_result_t profiles_programming_remap(uint8_t profile,
     uint8_t source, uint8_t target)
 {

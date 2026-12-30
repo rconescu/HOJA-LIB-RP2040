@@ -57,6 +57,10 @@ typedef enum {
 // programming gesture has consumed both physical input edges.
 profiles_remap_result_t profiles_programming_remap(uint8_t profile,
     uint8_t source, uint8_t target);
+// Settings-task only. Resolve a physical face/D-pad input to its current
+// Switch-safe digital output; advanced/analog mappings are not macro targets.
+bool profiles_programming_macro_trigger(uint8_t profile, uint8_t source,
+    uint8_t *output_bit);
 #endif
 
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
