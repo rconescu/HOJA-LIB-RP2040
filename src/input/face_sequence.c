@@ -75,18 +75,20 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
     state->profile = profile;
     state->connected = connected;
     state->last_us = now_us;
-    bool face_only_extended = !switch_mode && sequence &&
+    // These mapped output slots have the same face/D-pad meaning in the
+    // supported non-Switch report formats. Shoulder slots do not: GameCube
+    // assigns Start/Z at 8/9, so retain the Switch-only boundary there.
+    bool shared_extended = !switch_mode && sequence &&
         (sequence->reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT ||
          (sequence->reserved == FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT &&
-          sequence->trigger_mask < 4u));
-    if (face_only_extended)
+          sequence->trigger_mask < 8u));
+    if (shared_extended)
         for (uint8_t i = 0; i < sequence->count && i < FACE_SEQUENCE_MAX_STEPS; ++i)
-            if (sequence->steps[i].reserved ||
-                (sequence->steps[i].face_mask & ~FACE_SEQUENCE_MASK))
-                face_only_extended = false;
+            if (sequence->steps[i].reserved)
+                shared_extended = false;
     if (!connected || !face_sequence_valid(sequence, profile) || !sequence->count ||
         (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT && !switch_mode &&
-         !face_only_extended)) {
+         !shared_extended)) {
         state->active = false;
         state->rearm_required = true;
         state->consumed = false;
@@ -101,7 +103,14 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
     }
     bool other_input = false;
     if (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT) {
-        if (sequence->reserved != FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT)
+        if (shared_extended) {
+            // The six report formats share only slots 0-7. Scan every other
+            // mapped output for cancellation so a GameCube shoulder/Start or
+            // analog movement cannot slip through a Switch-indexed check.
+            for (unsigned i = 8; i < INPUT_CODE_MAX; ++i)
+                other_input |= mapped->presses[i] || mapped->inputs[i] != 0;
+        }
+        else if (sequence->reserved != FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT)
             for (unsigned i = 4; i < 12; ++i)
                 other_input |= mapped->presses[face_sequence_output_code(i)];
         // System controls and analog trigger travel cancel, but are never

@@ -72,7 +72,7 @@ deviceInfoStatic_s    device_static = {
         [12] = 'G', [13] = 'O', [14] = 'R', [15] = '1',
 #endif
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
-        [16] = 'G', [17] = 'F', [18] = 'M', [19] = '1',
+        [16] = 'G', [17] = 'F', [18] = 'M', [19] = '2',
 #endif
     },
 };
