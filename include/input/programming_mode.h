@@ -5,7 +5,8 @@
 #include <stdint.h>
 #include "input_shared_types.h"
 
-// Opt-in gesture arbitration. No editor or flash writer is enabled yet.
+// Opt-in gesture arbitration and settings-task automation editor. The input
+// core stages changes in RAM; only the settings task may persist records.
 void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligible);
 bool programming_mode_take_config_request(void);
 bool programming_mode_intercepts_config(void);

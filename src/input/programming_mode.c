@@ -3,9 +3,16 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "input/programming_chord.h"
+#if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
+    (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
+#include "utilities/profiles.h"
+#endif
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
 #include "input/programming_turbo_edit.h"
-#include "utilities/profiles.h"
+#endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+#include "input/face_sequence_runtime.h"
+#include "input/programming_recorder.h"
 #endif
 
 static programming_chord_s chord;
@@ -18,6 +25,113 @@ static atomic_uint edit_request;
 static atomic_uint edit_result;
 static uint16_t previous_buttons;
 static bool editor_armed;
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+typedef enum { RECORD_IDLE, RECORD_ARMING, RECORD_WAIT_NEUTRAL, RECORD_ACTIVE } record_phase_t;
+static record_phase_t record_phase;
+static programming_recorder_s recorder;
+static uint32_t record_held_at_us;
+static uint8_t record_face;
+static uint8_t record_profile;
+static face_sequence_s pending_sequence;
+static uint8_t pending_sequence_profile;
+// 0 empty, 1 input core writing, 2 ready, 3 settings core processing.
+static atomic_uint pending_sequence_state;
+
+static void record_cancel(void)
+{
+    programming_recorder_cancel(&recorder);
+    record_phase = RECORD_IDLE;
+}
+
+static bool record_buttons(const mapper_input_s *input, uint16_t *mask)
+{
+    static const unsigned codes[12] = {INPUT_CODE_SOUTH, INPUT_CODE_EAST,
+        INPUT_CODE_WEST, INPUT_CODE_NORTH, INPUT_CODE_UP, INPUT_CODE_DOWN,
+        INPUT_CODE_LEFT, INPUT_CODE_RIGHT, INPUT_CODE_LB, INPUT_CODE_RB,
+        INPUT_CODE_LT, INPUT_CODE_RT};
+    *mask = 0;
+    for (unsigned i = 0; i < 12; ++i)
+        if (input->presses[codes[i]]) *mask |= (uint16_t)(1u << i);
+    for (unsigned code = 0; code < INPUT_CODE_MAX; ++code) {
+        if (!input->presses[code]) continue;
+        bool allowed = false;
+        for (unsigned i = 0; i < 12; ++i)
+            if (code == codes[i]) allowed = true;
+        if (!allowed && code != INPUT_CODE_SHARE) return false;
+    }
+    return true;
+}
+
+static bool record_handle(const mapper_input_s *input, uint32_t now_us,
+                          unsigned held_inputs)
+{
+    if (record_phase == RECORD_IDLE) {
+        if (!input->presses[INPUT_CODE_LB] || held_inputs != 2u) return false;
+        for (uint8_t face = 0; face < 4u; ++face) {
+            if (input->presses[face]) {
+                record_face = face;
+                record_profile = profiles_active_index();
+                record_held_at_us = now_us;
+                record_phase = RECORD_ARMING;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (record_phase == RECORD_ARMING) {
+        if (held_inputs != 2u || !input->presses[INPUT_CODE_LB] ||
+            !input->presses[record_face]) {
+            record_cancel();
+            return true;
+        }
+        if ((uint32_t)(now_us - record_held_at_us) >= 1000000u)
+            record_phase = RECORD_WAIT_NEUTRAL;
+        return true;
+    }
+    if (record_phase == RECORD_WAIT_NEUTRAL) {
+        if (!held_inputs) {
+            if (!programming_recorder_start(&recorder, record_profile,
+                                            record_face, now_us)) {
+                record_cancel();
+                atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,
+                                      memory_order_release);
+            } else {
+                (void)programming_recorder_sample(&recorder, record_profile,
+                                                   0u, now_us, false);
+                record_phase = RECORD_ACTIVE;
+            }
+        }
+        return true;
+    }
+    if (input->presses[INPUT_CODE_SELECT]) {
+        record_cancel(); // Minus cancels without modifying any record.
+        return true;
+    }
+    uint16_t output = 0;
+    if (!record_buttons(input, &output) ||
+        !programming_recorder_sample(&recorder, record_profile, output, now_us,
+                                     input->presses[INPUT_CODE_SHARE])) {
+        record_cancel();
+        atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,
+                              memory_order_release);
+        return true;
+    }
+    if (!recorder.active) {
+        unsigned empty = 0;
+        if (atomic_compare_exchange_strong_explicit(&pending_sequence_state,
+                &empty, 1u, memory_order_acq_rel, memory_order_acquire)) {
+            pending_sequence = recorder.sequence;
+            pending_sequence_profile = record_profile;
+            atomic_store_explicit(&pending_sequence_state, 2u,
+                                  memory_order_release);
+        } else
+            atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,
+                                  memory_order_release);
+        record_cancel();
+    }
+    return true;
+}
+#endif
 
 static uint16_t digital_buttons(const mapper_input_s *input)
 {
@@ -39,6 +153,10 @@ void programming_mode_reset(void)
     atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_NONE, memory_order_release);
     previous_buttons = 0;
     editor_armed = false;
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+    record_cancel();
+    atomic_store_explicit(&pending_sequence_state, 0u, memory_order_release);
+#endif
 }
 
 void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligible)
@@ -61,11 +179,20 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
         atomic_store_explicit(&active, true, memory_order_release);
         previous_buttons = 0;
         editor_armed = false;
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+        record_cancel();
+#endif
     }
     if (result.event == PROGRAMMING_CHORD_EXIT || !eligible) {
         atomic_store_explicit(&active, false, memory_order_release);
         atomic_store_explicit(&edit_request, 0, memory_order_release);
         editor_armed = false;
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+        record_cancel();
+        unsigned ready = 2u;
+        (void)atomic_compare_exchange_strong_explicit(&pending_sequence_state,
+            &ready, 0u, memory_order_acq_rel, memory_order_acquire);
+#endif
     }
     if (!eligible)
         atomic_store_explicit(&config_request, false, memory_order_release);
@@ -79,6 +206,14 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
         if (!editor_armed) {
             if (!held_inputs) editor_armed = true;
         } else if (atomic_load_explicit(&active, memory_order_acquire)) {
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+            if (record_handle(input, now_us, held_inputs)) {
+                previous_buttons = now_buttons;
+                memset(input, 0, sizeof(*input));
+                return;
+            }
+#endif
+#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
             const uint16_t rising = now_buttons & (uint16_t)~previous_buttons;
             if (held_inputs == 1u && rising && !(rising & (rising - 1u)) &&
                 now_buttons == rising) {
@@ -87,13 +222,12 @@ void programming_mode_sample(mapper_input_s *input, uint32_t now_us, bool eligib
                 // Face toggles, Up/Down changes period, Capture changes style.
                 unsigned encoded = button < 4u ? (1u | (button << 8)) :
                     button == 4u ? 2u : button == 5u ? 3u : 4u;
-#if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
                 encoded |= (unsigned)profiles_active_index() << 16;
-#endif
                 unsigned empty = 0;
                 atomic_compare_exchange_strong_explicit(&edit_request, &empty,
                     encoded, memory_order_acq_rel, memory_order_acquire);
             }
+#endif
         }
         previous_buttons = now_buttons;
     }
@@ -126,7 +260,31 @@ bool programming_mode_task(void)
 {
     const unsigned encoded = atomic_exchange_explicit(&edit_request, 0,
                                                        memory_order_acq_rel);
-    if (!encoded) return false;
+    if (!encoded) {
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+        unsigned ready = 2u;
+        if (!atomic_compare_exchange_strong_explicit(&pending_sequence_state,
+                &ready, 3u, memory_order_acq_rel, memory_order_acquire))
+            return false;
+        face_sequence_s all[FACE_SEQUENCE_PROFILE_COUNT];
+        const uint8_t profile = pending_sequence_profile;
+        const face_sequence_s staged = pending_sequence;
+        programming_mode_result_t result = PROGRAMMING_MODE_RESULT_REJECTED;
+        if (atomic_load_explicit(&active, memory_order_acquire) &&
+            profile == profiles_active_index() &&
+            face_sequence_valid(&staged, profile) &&
+            face_sequence_runtime_get(all)) {
+            all[profile] = staged;
+            result = face_sequence_runtime_save(all) ? PROGRAMMING_MODE_RESULT_SAVED :
+                                                       PROGRAMMING_MODE_RESULT_STORAGE_FAILED;
+        }
+        atomic_store_explicit(&pending_sequence_state, 0u, memory_order_release);
+        atomic_store_explicit(&edit_result, result, memory_order_release);
+        return true;
+#else
+        return false;
+#endif
+    }
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     if (!atomic_load_explicit(&active, memory_order_acquire)) return true;
     turbo_profile_s profiles[TURBO_PROFILE_COUNT];
