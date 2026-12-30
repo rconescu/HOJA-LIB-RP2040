@@ -8,13 +8,15 @@ void programming_recorder_cancel(programming_recorder_s *state)
 }
 
 bool programming_recorder_start(programming_recorder_s *state,
-    uint8_t profile, uint8_t trigger_face, uint32_t now_us)
+    uint8_t profile, uint8_t trigger_bit, uint32_t now_us)
 {
-    if (!state || profile == 0u || profile >= 4u || trigger_face >= 4u)
+    if (!state || profile == 0u || profile >= 4u || trigger_bit >= 8u)
         return false;
     programming_recorder_cancel(state);
-    state->sequence.trigger_mask = (uint8_t)(1u << trigger_face);
-    state->sequence.reserved = FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT;
+    state->sequence.trigger_mask = trigger_bit < 4u ?
+        (uint8_t)(1u << trigger_bit) : trigger_bit;
+    state->sequence.reserved = trigger_bit < 4u ?
+        FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT : FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT;
     state->started_us = now_us;
     state->last_edge_us = now_us;
     state->active = true;

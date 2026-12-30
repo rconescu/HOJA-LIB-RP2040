@@ -39,7 +39,7 @@ static record_phase_t record_phase;
 static bool record_clear;
 static programming_recorder_s recorder;
 static uint32_t record_held_at_us;
-static uint8_t record_face;
+static uint8_t record_button;
 static uint8_t record_profile;
 static face_sequence_s pending_sequence;
 static uint8_t pending_sequence_profile;
@@ -98,14 +98,15 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
         if (held_inputs != 2u ||
             (!input->presses[INPUT_CODE_LB] &&
              !input->presses[INPUT_CODE_RB])) return false;
-        for (uint8_t face = 0; face < 4u; ++face) {
-            if (input->presses[face]) {
+        for (uint8_t button = 0; button < 8u; ++button) {
+            if (input->presses[button]) {
                 record_clear = input->presses[INPUT_CODE_RB];
-                record_face = face;
+                record_button = button;
                 record_profile = profiles_active_index();
                 record_held_at_us = now_us;
                 record_phase = RECORD_ARMING;
-                atomic_store_explicit(&visual_face, face, memory_order_release);
+                atomic_store_explicit(&visual_face,
+                    button < 4u ? button : 0xffu, memory_order_release);
                 atomic_store_explicit(&visual_state,
                     record_clear ? PROGRAMMING_VISUAL_CLEAR : PROGRAMMING_VISUAL_RECORD_ARM,
                     memory_order_release);
@@ -117,7 +118,7 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
     if (record_phase == RECORD_ARMING) {
         if (held_inputs != 2u ||
             !input->presses[record_clear ? INPUT_CODE_RB : INPUT_CODE_LB] ||
-            !input->presses[record_face]) {
+            !input->presses[record_button]) {
             atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_CANCEL,
                                   memory_order_release);
             record_cancel();
@@ -147,7 +148,7 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
     if (record_phase == RECORD_WAIT_NEUTRAL) {
         if (!held_inputs) {
             if (!programming_recorder_start(&recorder, record_profile,
-                                            record_face, now_us)) {
+                                            record_button, now_us)) {
                 record_cancel();
                 atomic_store_explicit(&edit_result, PROGRAMMING_MODE_RESULT_REJECTED,
                                       memory_order_release);
