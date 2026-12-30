@@ -61,6 +61,9 @@ deviceInfoStatic_s    device_static = {
     HHL_TUSB_DRIVER_XINPUT_ENABLE && HHL_TUSB_DRIVER_SLIPPI_ENABLE
         [4] = 'A', [5] = 'U', [6] = 'C', [7] = '1',
 #endif
+#if defined(HOJA_GCU_R4K_AUTO_HOST_ORDER) && HOJA_GCU_R4K_AUTO_HOST_ORDER && HOJA_BT_USES_FLOSS
+        [8] = 'A', [9] = 'O', [10] = 'R', [11] = '1',
+#endif
     },
 };
 

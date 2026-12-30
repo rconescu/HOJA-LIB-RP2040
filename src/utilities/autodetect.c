@@ -301,10 +301,20 @@ static void _order_load(void)
     static const uint8_t defaults[AUTO_HOST_COUNT] = {AUTO_HOST_DONGLE, AUTO_HOST_SWITCH, AUTO_HOST_WII, AUTO_HOST_STEAM};
     const uint8_t *order = gamepad_config->auto_wireless_order;
 
-    // Each entry once, else the defaults
+    // Each entry is one of four host IDs, optionally with only the OFF bit.
+    // Reject foreign flag bits instead of masking them into a plausible ID:
+    // they would otherwise survive validation but be skipped by _order_step.
     uint8_t seen = 0;
     for(uint8_t i = 0; i < AUTO_HOST_COUNT; i++)
-        seen |= (uint8_t)(1u << ((order[i] & ~AUTO_HOST_OFF) & 0x07));
+    {
+        const uint8_t id = order[i] & (uint8_t)~AUTO_HOST_OFF;
+        if(id >= AUTO_HOST_COUNT || (seen & (uint8_t)(1u << id)))
+        {
+            order = defaults;
+            break;
+        }
+        seen |= (uint8_t)(1u << id);
+    }
     if((gamepad_config->auto_order_version != AUTO_ORDER_VERSION) || (seen != ((1u << AUTO_HOST_COUNT) - 1)))
         order = defaults;
 
