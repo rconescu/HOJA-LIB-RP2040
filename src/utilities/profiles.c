@@ -135,9 +135,12 @@ static webusb_session_s _profiles_save_session;
 static uint8_t _profiles_active = 0;
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
 static startup_profiles_config_s _profiles_startup_config;
-// A startup chord selects this boot's live profile, not the saved manual
-// default. Writing its chord table must not silently make that choice durable.
+// A valid startup selection becomes the next power-on default only after the
+// existing profile task has durably written the global record.
 static uint8_t _profiles_startup_durable_active;
+// A boot shortcut's desired value is separate from the last verified record.
+// PROFILES_COUNT means there is no pending selection.
+static uint8_t _profiles_startup_pending_active = PROFILES_COUNT;
 static bool _profiles_startup_pending;
 static webusb_session_s _profiles_startup_session;
 #endif
@@ -256,7 +259,8 @@ static bool _profiles_write_global(void)
 {
     profiles_global_head_s head = {.active = _profiles_active};
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
-    head.active = _profiles_startup_durable_active;
+    head.active = _profiles_startup_pending_active < PROFILES_COUNT ?
+        _profiles_startup_pending_active : _profiles_startup_durable_active;
     memcpy(head.reserved, &_profiles_startup_config, sizeof(_profiles_startup_config));
 #endif
     const record_hal_part_s parts[] = {
@@ -314,6 +318,17 @@ static profiles_step_t _profiles_write_next(void)
         if (!_profiles_write_global())
             return PROFILES_STEP_FAILED;
         _profiles_global_dirty = false;
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        if (_profiles_startup_pending_active < PROFILES_COUNT)
+        {
+            _profiles_startup_durable_active = _profiles_startup_pending_active;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+            atomic_store_explicit(&_profiles_manual_active,
+                                  _profiles_startup_pending_active, memory_order_release);
+#endif
+            _profiles_startup_pending_active = PROFILES_COUNT;
+        }
+#endif
         return PROFILES_STEP_WROTE;
     }
     return PROFILES_STEP_IDLE;
@@ -423,6 +438,7 @@ static bool _profiles_request_apply(void)
         if (!r->automatic)
         {
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+            _profiles_startup_pending_active = PROFILES_COUNT;
             _profiles_startup_durable_active = r->profile;
 #endif
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
@@ -574,6 +590,7 @@ void profiles_init(void)
 #if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
     _profiles_startup_config = (startup_profiles_config_s){0};
     _profiles_startup_pending = false;
+    _profiles_startup_pending_active = PROFILES_COUNT;
 #endif
 #if defined(HOJA_GCU_R4K_PROFILE_RESTORE) && HOJA_GCU_R4K_PROFILE_RESTORE
     memset(&_profiles_restore, 0, sizeof(_profiles_restore));
@@ -635,6 +652,21 @@ void profiles_init(void)
             _profiles_dirty_mask |= (uint8_t)(1u << i);
     }
 
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+    // The global header can survive a damaged or missing selected profile.
+    // Use slot zero's known record (or the legacy live settings if absent)
+    // rather than starting with an uninitialised selected slot.
+    if (_profiles_active && !_profiles_stored(_profiles_active))
+    {
+        _profiles_active = 0u;
+        _profiles_startup_durable_active = 0u;
+        _profiles_global_dirty = true;
+#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
+        atomic_store_explicit(&_profiles_manual_active, 0u, memory_order_release);
+#endif
+    }
+#endif
+
     const profile_s *active = _profiles_stored(_profiles_active);
     if (active)
         _profiles_load(active, false);
@@ -656,9 +688,12 @@ bool profiles_startup_select(uint8_t directions, bool capture, bool reserved_mod
     {
         _profiles_load(stored, false); // Before mapper/radio initialization; no flash write.
         _profiles_active = (uint8_t)target;
-#if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
-        atomic_store_explicit(&_profiles_manual_active, (unsigned)target, memory_order_release);
-#endif
+    }
+    if ((uint8_t)target != _profiles_startup_durable_active)
+    {
+        _profiles_startup_pending_active = (uint8_t)target;
+        _profiles_global_dirty = true; // The task owns flash; never write in the boot scanner.
+        _profiles_tries = 0;
     }
     return true;
 }
@@ -972,6 +1007,9 @@ void profiles_task(uint64_t now_us)
 #endif
 
     if (_profiles_request.apply && !_profiles_dirty_mask && !_profiles_upgrade_global && !_profiles_upgrade_mask &&
+#if defined(HOJA_GCU_R4K_STARTUP_PROFILES) && HOJA_GCU_R4K_STARTUP_PROFILES
+        _profiles_startup_pending_active >= PROFILES_COUNT &&
+#endif
         !_profiles_request_apply())
     {
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
