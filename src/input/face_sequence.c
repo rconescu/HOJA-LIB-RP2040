@@ -75,16 +75,18 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
     state->profile = profile;
     state->connected = connected;
     state->last_us = now_us;
-    bool face_only_v3 = !switch_mode && sequence &&
-        sequence->reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT;
-    if (face_only_v3)
+    bool face_only_extended = !switch_mode && sequence &&
+        (sequence->reserved == FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT ||
+         (sequence->reserved == FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT &&
+          sequence->trigger_mask < 4u));
+    if (face_only_extended)
         for (uint8_t i = 0; i < sequence->count && i < FACE_SEQUENCE_MAX_STEPS; ++i)
             if (sequence->steps[i].reserved ||
                 (sequence->steps[i].face_mask & ~FACE_SEQUENCE_MASK))
-                face_only_v3 = false;
+                face_only_extended = false;
     if (!connected || !face_sequence_valid(sequence, profile) || !sequence->count ||
         (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT && !switch_mode &&
-         !face_only_v3)) {
+         !face_only_extended)) {
         state->active = false;
         state->rearm_required = true;
         state->consumed = false;
