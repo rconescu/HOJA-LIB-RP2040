@@ -17,6 +17,9 @@
 #include "board_config.h"
 #include "utilities/tasks.h"
 #include "utilities/autodetect.h"
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+#include "output_rgb_state.h"
+#endif
 
 #if defined(HOJA_TRANSPORT_NESBUS_DRIVER) && (HOJA_TRANSPORT_NESBUS_DRIVER == NESBUS_DRIVER_HAL)
 
@@ -126,13 +129,29 @@ static void _nesbus_isr_handler(void)
   if (pio_interrupt_get(k_nesbus_sm.pio, 0))
   {
     pio_sm_set_enabled(k_nesbus_sm.pio, k_nesbus_sm.sm_data, false);
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    // X holds the word the data SM actually loaded at its previous entry.
+    // The CPU-side next-word buffer can already differ when the FIFO is full.
+    pio_sm_exec(k_nesbus_sm.pio, k_nesbus_sm.sm_data, k_nesbus_sm.movx_instr_data);
+    pio_sm_exec(k_nesbus_sm.pio, k_nesbus_sm.sm_data, k_nesbus_sm.push_instr_data);
+#endif
     pio_sm_exec(k_nesbus_sm.pio, k_nesbus_sm.sm_data, k_nesbus_sm.movy_instr_data);
     pio_sm_exec(k_nesbus_sm.pio, k_nesbus_sm.sm_data, k_nesbus_sm.push_instr_data);
     pio_sm_exec(k_nesbus_sm.pio, k_nesbus_sm.sm_data, k_nesbus_sm.sety_instr_data);
     pio_sm_exec(k_nesbus_sm.pio, k_nesbus_sm.sm_data, k_nesbus_sm.jump_instr_data);
     pio_sm_set_enabled(k_nesbus_sm.pio, k_nesbus_sm.sm_data, true);
     pio_interrupt_clear(k_nesbus_sm.pio, 0);
-    _nesbus_set_inputbits(pio_sm_get_blocking(k_nesbus_sm.pio, k_nesbus_sm.sm_data));
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    const uint32_t sampled_word = pio_sm_get_blocking(k_nesbus_sm.pio, k_nesbus_sm.sm_data);
+#endif
+    const uint32_t remaining_clocks = pio_sm_get_blocking(k_nesbus_sm.pio, k_nesbus_sm.sm_data);
+    _nesbus_set_inputbits(remaining_clocks);
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    // A latch with no (or partial) clock is not an accepted full report.
+    if (((sampled_word & 1u) && remaining_clocks <= 15u) ||
+        (!(sampled_word & 1u) && remaining_clocks <= 23u))
+        gcu_output_rgb_accept_mask(gcu_output_rgb_nesbus_mask(sampled_word, remaining_clocks));
+#endif
     _nesbus_polled = true; // Console polled us -> connection heartbeat
     tasks_report_count++;
   }
@@ -152,6 +171,11 @@ bool transport_nesbus_init(core_params_s *params)
     const hoja_nesbus_cfg_s *cfg = &hoja_config_get()->nesbus;
     tmpsnes.padding = 0;
     tmpnes.padding = 0;
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    // This low padding bit is never clocked by either console. It lets the
+    // latch callback decode the actual queued word even across mode changes.
+    tmpsnes.padding = 1;
+#endif
 
     _nesbus_polled = false;
     _nesbus_last_poll_us = 0;

@@ -52,6 +52,9 @@ typedef struct
     uint jump_instr_data;
     uint sety_instr_data;
     uint movy_instr_data;
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    uint movx_instr_data;
+#endif
     uint push_instr_data;
     uint sm_latch;
     uint offset_latch;
@@ -74,6 +77,9 @@ static void nesbus_pio_init(nesbus_pio_sm_s *nsm, irq_handler_t irq_handler, uin
     nsm->jump_instr_data = pio_encode_jmp(offset + nesbus_pio_offset_data_entry);
     nsm->sety_instr_data = pio_encode_set(pio_y, 31);
     nsm->movy_instr_data = pio_encode_mov(pio_isr, pio_y);
+#if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
+    nsm->movx_instr_data = pio_encode_mov(pio_isr, pio_x);
+#endif
     nsm->push_instr_data = pio_encode_push(false, true);
 
     // Set the GPIO functions (connect PIO to the pad)
