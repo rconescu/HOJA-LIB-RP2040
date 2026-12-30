@@ -567,7 +567,22 @@ void anm_handler_tick()
         if(!_anm_idle_active && !hold)
             _player_connection_manager(_current_ani_leds);
 
+#if defined(HOJA_GCU_R4K_GRIP_VISUAL) && HOJA_GCU_R4K_GRIP_VISUAL
+        // Auto-mode's separate connecting frame is sent in place of the
+        // normal frame below. Keep an outstanding one-shot diagnostic visible
+        // on that frame as well; otherwise a missed startup mode can hide the
+        // very cue that identifies it. Ordinary pulsing is unchanged.
+        if (hold)
+        {
+            rgb_s pending;
+            if (rgb_get_notification(&pending))
+                _notification_manager(_anm_hold_leds);
+        }
+        else
+            _notification_manager(_current_ani_leds);
+#else
         _notification_manager(_current_ani_leds);
+#endif
     }
 
     // Process brightness/gamma
