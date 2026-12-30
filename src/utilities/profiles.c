@@ -485,7 +485,7 @@ bool profiles_programming_macro_trigger(uint8_t profile, uint8_t source,
     uint8_t *output_bit)
 {
     if (!output_bit || !_profiles_ready || profile != _profiles_active ||
-        source > INPUT_CODE_RIGHT || !input_config ||
+        source > INPUT_CODE_RB || !input_config ||
         input_config->input_config_version != CFG_BLOCK_INPUT_VERSION ||
         core_current_reportformat() != CORE_REPORTFORMAT_SWPRO)
         return false;

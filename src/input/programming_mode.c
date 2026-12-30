@@ -40,6 +40,7 @@ static bool record_clear;
 static programming_recorder_s recorder;
 static uint32_t record_held_at_us;
 static uint8_t record_button;
+static uint8_t record_modifier;
 static uint8_t record_profile;
 static face_sequence_s pending_sequence;
 static uint8_t pending_sequence_profile;
@@ -95,13 +96,30 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
                           unsigned held_inputs)
 {
     if (record_phase == RECORD_IDLE) {
-        if (held_inputs != 2u ||
-            (!input->presses[INPUT_CODE_LB] &&
-             !input->presses[INPUT_CODE_RB])) return false;
+        if (held_inputs != 2u) return false;
+        // In programming mode only, Plus + L/R selects that shoulder as a
+        // V4 macro trigger. The external boot L/R + Plus recovery chords run
+        // before this application input handler and are unaffected.
+        if (input->presses[INPUT_CODE_START] &&
+            (input->presses[INPUT_CODE_LB] ^ input->presses[INPUT_CODE_RB])) {
+            record_clear = false;
+            record_button = input->presses[INPUT_CODE_LB] ? INPUT_CODE_LB : INPUT_CODE_RB;
+            record_modifier = INPUT_CODE_START;
+            record_profile = profiles_active_index();
+            record_held_at_us = now_us;
+            record_phase = RECORD_ARMING;
+            atomic_store_explicit(&visual_face, 0xffu, memory_order_release);
+            atomic_store_explicit(&visual_state, PROGRAMMING_VISUAL_RECORD_ARM,
+                                  memory_order_release);
+            return true;
+        }
+        if (!input->presses[INPUT_CODE_LB] &&
+            !input->presses[INPUT_CODE_RB]) return false;
         for (uint8_t button = 0; button < 8u; ++button) {
             if (input->presses[button]) {
                 record_clear = input->presses[INPUT_CODE_RB];
                 record_button = button;
+                record_modifier = record_clear ? INPUT_CODE_RB : INPUT_CODE_LB;
                 record_profile = profiles_active_index();
                 record_held_at_us = now_us;
                 record_phase = RECORD_ARMING;
@@ -117,7 +135,7 @@ static bool record_handle(const mapper_input_s *input, uint32_t now_us,
     }
     if (record_phase == RECORD_ARMING) {
         if (held_inputs != 2u ||
-            !input->presses[record_clear ? INPUT_CODE_RB : INPUT_CODE_LB] ||
+            !input->presses[record_modifier] ||
             !input->presses[record_button]) {
             atomic_store_explicit(&visual_event, PROGRAMMING_VISUAL_EVENT_CANCEL,
                                   memory_order_release);

@@ -10,7 +10,7 @@ void programming_recorder_cancel(programming_recorder_s *state)
 bool programming_recorder_start(programming_recorder_s *state,
     uint8_t profile, uint8_t trigger_bit, uint32_t now_us)
 {
-    if (!state || profile == 0u || profile >= 4u || trigger_bit >= 8u)
+    if (!state || profile == 0u || profile >= 4u || trigger_bit >= 10u)
         return false;
     programming_recorder_cancel(state);
     state->sequence.trigger_mask = trigger_bit < 4u ?
