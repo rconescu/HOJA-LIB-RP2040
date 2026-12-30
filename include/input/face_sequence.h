@@ -14,6 +14,10 @@
 // single face trigger for on-controller assignment. Older formats keep their
 // original two-face chord rule.
 #define FACE_SEQUENCE_SINGLE_TRIGGER_FORMAT 3u
+// V4 uses trigger_mask as a compact bit index (0..9), not a bitset. Analog
+// ZL/ZR travel is excluded until suppression of both trigger stages is
+// qualified. The 36-byte record and Switch-safe outputs stay unchanged.
+#define FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT 4u
 
 // Switch output bits are compact, but the mapped input enum has an analog
 // trigger slot between digital ZL and ZR.
@@ -29,9 +33,9 @@ typedef struct {
 } face_sequence_step_s;
 
 typedef struct {
-    uint8_t trigger_mask;
+    uint8_t trigger_mask; // V4: Switch output bit index, otherwise face bitset.
     uint8_t count;
-    uint16_t reserved; // 0: legacy face-only; 2: Switch-safe output mask.
+    uint16_t reserved; // 0: legacy, 2: extended, 3: face, 4: button trigger.
     face_sequence_step_s steps[FACE_SEQUENCE_MAX_STEPS];
 } face_sequence_s;
 

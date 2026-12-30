@@ -13,6 +13,7 @@
 #define FACE_SEQUENCE_RECORD_VERSION 1u
 #define FACE_SEQUENCE_RECORD_EXTENDED_VERSION 2u
 #define FACE_SEQUENCE_RECORD_SINGLE_TRIGGER_VERSION 3u
+#define FACE_SEQUENCE_RECORD_BUTTON_TRIGGER_VERSION 4u
 #define FACE_SEQUENCE_WORDS (sizeof(face_sequence_s) / sizeof(uint32_t))
 
 typedef struct {
@@ -80,7 +81,8 @@ void face_sequence_runtime_init(void)
         if (record.magic == FACE_SEQUENCE_RECORD_MAGIC && !record.reserved &&
             (record.version == FACE_SEQUENCE_RECORD_VERSION ||
              record.version == FACE_SEQUENCE_RECORD_EXTENDED_VERSION ||
-             record.version == FACE_SEQUENCE_RECORD_SINGLE_TRIGGER_VERSION) &&
+             record.version == FACE_SEQUENCE_RECORD_SINGLE_TRIGGER_VERSION ||
+             record.version == FACE_SEQUENCE_RECORD_BUTTON_TRIGGER_VERSION) &&
             all_valid(record.profiles) &&
             record.version >= required_record_version(record.profiles))
             memcpy(profiles, record.profiles, sizeof(profiles));
