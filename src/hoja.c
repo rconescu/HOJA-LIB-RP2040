@@ -16,6 +16,9 @@
 #include "utilities/callback.h"
 #include "utilities/settings.h"
 #include "utilities/boot.h"
+#if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
+#include "utilities/poweron_wake_dispatch.h"
+#endif
 #include "utilities/profiles.h"
 #include "utilities/hooks.h"
 #include "utilities/sysmon.h"
@@ -121,6 +124,18 @@ __attribute__((weak)) void cb_hoja_shutdown()
 #if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
 __attribute__((weak)) void cb_hoja_poweron_wake(void)
 {
+}
+
+static bool _poweron_wake_attempted;
+
+static void _poweron_wake_for_selected_mode(void)
+{
+  const boot_info_s *boot = boot_get_info();
+  if (boot && poweron_wake_dispatch_take(&_poweron_wake_attempted,
+                                         boot->reportformat == CORE_REPORTFORMAT_SWPRO,
+                                         boot->transport == GAMEPAD_TRANSPORT_BLUETOOTH,
+                                         boot->pairing, boot->flags))
+    cb_hoja_poweron_wake();
 }
 #endif
 
@@ -505,6 +520,12 @@ static inline void _hoja_task_1_pass(void)
       // mode uses it (battery_init still skips the retro consoles), and let sysmon see it.
       if (!battery_init_complete() && (battery_init() == BATTERY_RESULT_OK))
         sysmon_init();
+#if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
+      // Auto starts in N64 on battery. Its initial wake hook cannot run in
+      // that mode; retry when Auto actually selects Switch Bluetooth, before
+      // starting Classic gameplay. Other modes do not enter the wake hook.
+      _poweron_wake_for_selected_mode();
+#endif
       _core_format_init();
       _hoja_init_core_tasks();
       autodetect_switch_done();
@@ -682,7 +703,8 @@ bool _system_devices_init(void)
   battery_init();
   fuelgauge_init();
 #if defined(HOJA_GCU_R4K_POWERON_WAKE) && HOJA_GCU_R4K_POWERON_WAKE
-  cb_hoja_poweron_wake();
+  _poweron_wake_attempted = false;
+  _poweron_wake_for_selected_mode();
 #endif
   sysmon_init();
   haptics_init();
