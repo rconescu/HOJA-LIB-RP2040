@@ -58,8 +58,9 @@ void face_sequence_reset(face_sequence_state_s *state);
 void face_sequence_apply(face_sequence_state_s *state, const face_sequence_s *sequence,
                          uint8_t profile, bool connected, uint64_t now_us,
                          mapper_input_s *mapped);
-// Extended profiles can output A/B/X/Y, D-pad, L/R and ZL/ZR only in Switch
-// mode. They leave all mapped input unchanged in other report formats.
+// Extended profiles can output A/B/X/Y, D-pad, L/R and ZL/ZR in Switch mode.
+// A V3 single-face trigger with face-only steps also works in formats whose
+// mapped face slots match Switch. Other extended sequences stay Switch-only.
 void face_sequence_apply_switch(face_sequence_state_s *state,
                                 const face_sequence_s *sequence, uint8_t profile,
                                 bool connected, uint64_t now_us,

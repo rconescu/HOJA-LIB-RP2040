@@ -71,6 +71,9 @@ deviceInfoStatic_s    device_static = {
 #if defined(HOJA_GCU_R4K_OUTPUT_RGB) && HOJA_GCU_R4K_OUTPUT_RGB
         [12] = 'G', [13] = 'O', [14] = 'R', [15] = '1',
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
+        [16] = 'G', [17] = 'F', [18] = 'M', [19] = '1',
+#endif
     },
 };
 
