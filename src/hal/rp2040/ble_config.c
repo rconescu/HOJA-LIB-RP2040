@@ -16,6 +16,9 @@
 #include "input/hover.h"
 #include "input/mapper.h"
 #include "input_shared_types.h"
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+#include "input/programming_mode.h"
+#endif
 #include "usb/webusb.h"
 #include "devices/battery.h"
 #include "devices/fuelgauge.h"
@@ -1728,6 +1731,10 @@ void ble_config_task(uint64_t now_us)
     // session. A link gone quiet (a browser closed its side but the computer kept the link, or a tab
     // crashed) is closed first, so the press starts afresh.
     bool chord = _ble_cfg_legacy_chord(&in);
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+    if (programming_mode_intercepts_config())
+        chord = programming_mode_take_config_request();
+#endif
     if (chord && !_ble_cfg_chord && _ble_cfg_tx_handle)
     {
         if (_ble_cfg_conn == 0xFFFFu)

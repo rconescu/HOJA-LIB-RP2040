@@ -17,6 +17,9 @@
 #include "hal/rp2040/ble_config.h"
 #include "input/hover.h"
 #include "input_shared_types.h"
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+#include "input/programming_mode.h"
+#endif
 
 #if (HOJA_TRANSPORT_BT_DRIVER == BT_DRIVER_ESP32HCI)
 #define BT_HAL_ESP32 1
@@ -3867,6 +3870,12 @@ void transport_bt_config_task(uint64_t timestamp)
         mapper_input_s in = {0};
         hover_access_safe(&in);
         bool chord = in.presses[INPUT_CODE_START] && in.presses[INPUT_CODE_SELECT];
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+        // Short release retains the manufacturer's BLE configuration gesture;
+        // a three-second hold belongs to the on-controller editor instead.
+        if (programming_mode_intercepts_config())
+            chord = programming_mode_take_config_request();
+#endif
         bool pressed = chord && !_config_chord;
         _config_chord = chord;
         // The press, or the restart after an update the app sent (it reconnects)

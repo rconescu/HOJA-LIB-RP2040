@@ -38,10 +38,17 @@ programming_chord_result_s programming_chord_step(programming_chord_s *state,
             state->short_config_candidate = !other;
         }
         else if ((uint32_t)(now_us - state->pressed_at_us) >= PROGRAMMING_CHORD_HOLD_US) {
-            state->phase = PROGRAMMING_CHORD_ACTIVE;
+            // A continuous six-second hold is only one gesture. Require a
+            // complete release before the separate exit hold can begin.
+            state->phase = PROGRAMMING_CHORD_ACTIVE_RELEASE;
             result.event = PROGRAMMING_CHORD_ENTER;
             result.suppress_all = true;
         }
+        break;
+    case PROGRAMMING_CHORD_ACTIVE_RELEASE:
+        result.suppress_all = true;
+        if (!plus && !minus)
+            state->phase = PROGRAMMING_CHORD_ACTIVE;
         break;
     case PROGRAMMING_CHORD_ACTIVE:
         result.suppress_all = true;

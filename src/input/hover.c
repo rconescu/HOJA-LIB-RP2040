@@ -5,6 +5,10 @@
 #include "utilities/crosscore_utils.h"
 #include "input_shared_types.h"
 #include "input/macros/macro_tourney.h"
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+#include "input/programming_mode.h"
+#include "utilities/boot.h"
+#endif
 
 #include <string.h>
 
@@ -531,5 +535,11 @@ void hover_task(uint64_t timestamp)
     }
 #endif
 
+#if defined(HOJA_GCU_R4K_PROGRAMMING_MODE) && HOJA_GCU_R4K_PROGRAMMING_MODE
+    const boot_info_s *boot = boot_get_info();
+    const bool eligible = boot && !boot->pairing && !boot->flags &&
+        !boot->usb_bootloader && !boot->baseband_bootloader;
+    programming_mode_sample(&input, (uint32_t)timestamp, eligible);
+#endif
     snapshot_hover_write(&_hover_snap, &input);
 }
