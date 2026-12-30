@@ -105,9 +105,11 @@ static void apply(face_sequence_state_s *state, const face_sequence_s *sequence,
     if (sequence->reserved >= FACE_SEQUENCE_EXTENDED_FORMAT) {
         if (shared_extended) {
             // The six report formats share only slots 0-7. Scan every other
-            // mapped output for cancellation so a GameCube shoulder/Start or
-            // analog movement cannot slip through a Switch-indexed check.
-            for (unsigned i = 8; i < INPUT_CODE_MAX; ++i)
+            // mapped output for cancellation. V3 only sampled face inputs
+            // above, so its D-pad slots must also be included here.
+            const unsigned first_other =
+                sequence->reserved == FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT ? 8u : 4u;
+            for (unsigned i = first_other; i < INPUT_CODE_MAX; ++i)
                 other_input |= mapped->presses[i] || mapped->inputs[i] != 0;
         }
         else if (sequence->reserved != FACE_SEQUENCE_BUTTON_TRIGGER_FORMAT)
