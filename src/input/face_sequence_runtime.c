@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "hal/record_hal.h"
+#include "input/face_sequence_v5.h"
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
 #include "utilities/profiles.h"
 #endif
@@ -31,6 +32,7 @@ _Static_assert(RECORD_HAL_ID_FACE_SEQUENCE == 10u && RECORD_HAL_IDS == 11u,
 static atomic_uint_fast32_t active[FACE_SEQUENCE_PROFILE_COUNT][FACE_SEQUENCE_WORDS];
 static atomic_uint_fast32_t generation;
 static atomic_bool record_supported = true;
+static atomic_bool record_writable = true;
 static face_sequence_state_s states[2];
 static uint32_t seen_generation[2];
 static uint8_t cached_profile[2] = {0xffu, 0xffu};
@@ -73,6 +75,7 @@ void face_sequence_runtime_init(void)
 {
     face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT] = {0};
     bool supported = true;
+    bool writable = true;
     uint32_t len = 0;
     const uint8_t *stored = record_hal_find(RECORD_HAL_ID_FACE_SEQUENCE, &len);
     if (stored && len == sizeof(face_sequence_record_s)) {
@@ -89,8 +92,16 @@ void face_sequence_runtime_init(void)
         else
             supported = false;
     }
-    else if (stored)
-        supported = false;
+    else if (stored) {
+        // A valid V5 record retains the exact legacy prefix. Keep those
+        // bounded macros available during rollback, but never save through
+        // the V4 editor: that would discard the V5 assignments.
+        macro_v5_mode_policy_s policy;
+        macro_v5_default_policy(&policy);
+        supported = macro_v5_read_legacy(stored, len, &policy, profiles);
+        writable = false;
+    }
+    atomic_store_explicit(&record_writable, writable, memory_order_release);
     atomic_store_explicit(&record_supported, supported, memory_order_release);
     publish(profiles);
 }
@@ -98,6 +109,7 @@ void face_sequence_runtime_init(void)
 bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
     if (!atomic_load_explicit(&record_supported, memory_order_acquire) ||
+        !atomic_load_explicit(&record_writable, memory_order_acquire) ||
         !all_valid(profiles))
         return false;
     face_sequence_record_s record = {.magic = FACE_SEQUENCE_RECORD_MAGIC,

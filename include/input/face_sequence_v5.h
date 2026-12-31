@@ -77,6 +77,11 @@ typedef struct {
 // No function writes flash, activates a macro, or changes a device setting.
 bool macro_v5_decode(const uint8_t *bytes, size_t length,
                      const macro_v5_mode_policy_s *policy, macro_v5_record_s *out);
+// Validate the entire record while returning only the legacy V1..V4 prefix.
+// A V4 runtime may read this prefix but must not overwrite a V5 record.
+bool macro_v5_read_legacy(const uint8_t *bytes, size_t length,
+                          const macro_v5_mode_policy_s *policy,
+                          face_sequence_s out[4]);
 bool macro_v5_encode(const macro_v5_record_s *record,
                      const macro_v5_mode_policy_s *policy,
                      uint8_t *out, size_t capacity, size_t *written);
