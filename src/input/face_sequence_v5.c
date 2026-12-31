@@ -75,6 +75,47 @@ static unsigned mode_output_count(uint8_t mode)
     }
 }
 
+uint8_t macro_v5_mode_for_report(core_reportformat_t format,
+                                 mapper_wii_profile_t wii_profile)
+{
+    if (format == CORE_REPORTFORMAT_WII)
+        return wii_profile < WII_PROFILE_MAX ?
+            (uint8_t)(MACRO_V5_MODE_WII_NUNCHUK + wii_profile) : 0;
+    switch (format) {
+        case CORE_REPORTFORMAT_SWPRO:
+        case CORE_REPORTFORMAT_XINPUT:
+        case CORE_REPORTFORMAT_SLIPPI:
+        case CORE_REPORTFORMAT_GAMECUBE:
+        case CORE_REPORTFORMAT_N64:
+        case CORE_REPORTFORMAT_SNES:
+        case CORE_REPORTFORMAT_SINPUT:
+            return (uint8_t)(format + 1);
+        default:
+            return 0;
+    }
+}
+
+// The legacy engine is still active for these six report formats. A V5
+// assignment in the same profile would otherwise cascade into or mask its
+// output. Existing legacy macros retain priority until explicitly removed.
+static bool legacy_collision(const face_sequence_s legacy[4],
+                             const macro_v5_assignment_s *entry)
+{
+    if (!legacy[entry->profile].count)
+        return false;
+    switch (entry->mode) {
+        case MACRO_V5_MODE_SWPRO:
+        case MACRO_V5_MODE_XINPUT:
+        case MACRO_V5_MODE_SLIPPI:
+        case MACRO_V5_MODE_GAMECUBE:
+        case MACRO_V5_MODE_SNES:
+        case MACRO_V5_MODE_SINPUT:
+            return true;
+        default:
+            return false;
+    }
+}
+
 void macro_v5_default_policy(macro_v5_mode_policy_s *policy)
 {
     if (!policy) return;
@@ -258,7 +299,8 @@ static bool valid(const macro_v5_record_s *record, const macro_v5_mode_policy_s 
     macro_v5_default_policy(&reviewed);
     for (unsigned i = 0; i < record->count; ++i) {
         const macro_v5_assignment_s *entry = &record->entries[i];
-        if (!valid_assignment(entry, policy, &reviewed))
+        if (!valid_assignment(entry, policy, &reviewed) ||
+            legacy_collision(record->legacy, entry))
             return false;
         for (unsigned j = 0; j < i; ++j)
             if (record->entries[j].profile == entry->profile &&
@@ -344,7 +386,8 @@ static bool validate_wire(const uint8_t *bytes, size_t length,
                 (size_t)i * MACRO_V5_ENTRY_BYTES;
             macro_v5_assignment_s entry;
             decode_assignment(entry_bytes, &entry);
-            if (!valid_assignment(&entry, policy, &reviewed))
+            if (!valid_assignment(&entry, policy, &reviewed) ||
+                legacy_collision(legacy, &entry))
                 return false;
             for (unsigned j = 0; j < i; ++j) {
                 const uint8_t *prior = bytes + MACRO_V5_HEADER_BYTES +

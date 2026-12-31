@@ -4,11 +4,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "hoja_shared_types.h"
 #include "input/face_sequence.h"
 
-// V5 storage and playback primitives. The production runtime does not yet
-// admit V5 records or call this player; keep that boundary until the
-// report scheduler, configuration protocol and recovery migration are ready.
+// V5 storage and playback primitives. The opt-in production runtime can
+// play validated records loaded at startup; writes, configuration protocol
+// and physical recovery migration are separate gates.
 // Modes are explicit so common input-code indices cannot be assumed to have
 // the same meaning on Switch, Wii, N64 and other transports.
 enum { MACRO_V5_MODE_SWPRO = 1, MACRO_V5_MODE_XINPUT,
@@ -52,6 +53,9 @@ typedef struct {
 // Conservative output set derived from the production mode code spaces.
 // Callers may further restrict it but must not widen it for device use.
 void macro_v5_default_policy(macro_v5_mode_policy_s *policy);
+// Returns zero for an unsupported report format or Wii layout.
+uint8_t macro_v5_mode_for_report(core_reportformat_t format,
+                                 mapper_wii_profile_t wii_profile);
 
 typedef struct {
     macro_v5_assignment_s assignment;

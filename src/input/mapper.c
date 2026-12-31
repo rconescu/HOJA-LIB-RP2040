@@ -74,6 +74,10 @@ static uint8_t _mapper_output_rgb_mask(core_reportformat_t format, const mapper_
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
 #include "input/face_sequence_runtime.h"
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+#include "input/face_sequence_v5.h"
+#include "input/face_sequence_v5_runtime.h"
+#endif
 #if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
     (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
 #include "input/face_automation_policy.h"
@@ -1244,6 +1248,9 @@ void mapper_init()
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
     face_sequence_runtime_init();
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+    face_sequence_v5_runtime_init();
+#endif
     _mapper_refresh_default_codes();
 
     const core_reportformat_t report_format = core_current_reportformat();
@@ -1541,10 +1548,12 @@ mapper_input_s mapper_get_input()
 #if (defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO) || \
     (defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE)
     mapper_input_s output = _mapper_operation(&_standard_op);
-    const bool automation_allowed =
-        face_automation_supported(core_current_reportformat()) &&
+    const bool transport_automation_allowed =
         transport_current_connection() == TP_CONNSTAT_CONNECTED &&
         !_mapper_manufacturer_macro_active(&hovers);
+    const bool automation_allowed =
+        face_automation_supported(core_current_reportformat()) &&
+        transport_automation_allowed;
 #if defined(HOJA_GCU_R4K_TURBO) && HOJA_GCU_R4K_TURBO
     turbo_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
                         automation_allowed, sys_hal_now_us(), &output);
@@ -1558,6 +1567,17 @@ mapper_input_s mapper_get_input()
     else
         face_sequence_runtime_apply((uint8_t)sys_hal_core_num(), profiles_active_index(),
                                     automation_allowed, sys_hal_now_us(), &output);
+#endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+    // Unlike V4's common face slots, V5 uses an explicit output-code space
+    // for Wii and N64. Run it after V4; validation forbids a conflicting V4
+    // sequence in the same profile and shared report format.
+    const uint8_t v5_mode = macro_v5_mode_for_report(
+        core_current_reportformat(), _mapper_wii_profile);
+    face_sequence_v5_runtime_apply((uint8_t)sys_hal_core_num(),
+                                   profiles_active_index(), v5_mode,
+                                   transport_automation_allowed,
+                                   sys_hal_now_us(), &output);
 #endif
 #else
     mapper_input_s output = _mapper_operation(&_standard_op);
