@@ -126,6 +126,11 @@ bool face_sequence_runtime_save(const face_sequence_s profiles[FACE_SEQUENCE_PRO
     return true;
 }
 
+void face_sequence_runtime_lock_for_v5(void)
+{
+    atomic_store_explicit(&record_writable, false, memory_order_release);
+}
+
 bool face_sequence_runtime_get(face_sequence_s profiles[FACE_SEQUENCE_PROFILE_COUNT])
 {
     if (!profiles || !atomic_load_explicit(&record_supported, memory_order_acquire))

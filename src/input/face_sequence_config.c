@@ -3,6 +3,9 @@
 #include <stdatomic.h>
 
 #include "input/face_sequence_runtime.h"
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+#include "input/face_sequence_v5_config.h"
+#endif
 #include "usb/webusb.h"
 
 enum { CONTROL_IDLE, CONTROL_WRITING, CONTROL_QUEUED, CONTROL_PROCESSING };
@@ -65,6 +68,12 @@ void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
     const uint8_t op = data && size > 2 ? data[2] : 0xffu;
     const uint8_t profile = data && size > 3 ? data[3] : 0xffu;
     const uint8_t version = data && size > 1 ? data[1] : 0xffu;
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+    if (version == FACE_SEQUENCE_CONFIG_V5_VERSION) {
+        face_sequence_v5_config_command(data, size, session);
+        return;
+    }
+#endif
     if (!data || size < 4 || data[0] != FACE_SEQUENCE_CONFIG_ID ||
         (version != FACE_SEQUENCE_CONFIG_VERSION &&
          version != FACE_SEQUENCE_CONFIG_EXTENDED_VERSION &&
@@ -118,6 +127,10 @@ void face_sequence_config_command_session(const uint8_t *data, uint32_t size,
 
 bool face_sequence_config_task(void)
 {
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+    if (face_sequence_v5_config_task())
+        return true;
+#endif
     unsigned expected = CONTROL_QUEUED;
     if (!atomic_compare_exchange_strong_explicit(&pending.state, &expected, CONTROL_PROCESSING,
                                                   memory_order_acq_rel, memory_order_acquire))
@@ -147,6 +160,9 @@ bool face_sequence_config_task(void)
 
 void face_sequence_config_fail_pending(void)
 {
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+    face_sequence_v5_config_fail_pending();
+#endif
     unsigned expected = CONTROL_QUEUED;
     if (!atomic_compare_exchange_strong_explicit(&pending.state, &expected, CONTROL_PROCESSING,
                                                   memory_order_acq_rel, memory_order_acquire))

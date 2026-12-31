@@ -7,9 +7,10 @@
 #include "hoja_shared_types.h"
 #include "input/face_sequence.h"
 
-// V5 storage and playback primitives. The opt-in production runtime can
-// play validated records loaded at startup; writes, configuration protocol
-// and physical recovery migration are separate gates.
+// V5 storage and playback primitives. The opt-in production runtime plays
+// validated records loaded at startup. A separate B5/V5 transaction commits
+// records, but activation still requires a normal reboot and private recovery
+// migration remains a separate release gate.
 // Modes are explicit so common input-code indices cannot be assumed to have
 // the same meaning on Switch, Wii, N64 and other transports.
 enum { MACRO_V5_MODE_SWPRO = 1, MACRO_V5_MODE_XINPUT,

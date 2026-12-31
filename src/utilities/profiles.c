@@ -28,6 +28,9 @@
 #if defined(HOJA_GCU_R4K_FACE_SEQUENCE) && HOJA_GCU_R4K_FACE_SEQUENCE
 #include "input/face_sequence_config.h"
 #endif
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+#include "input/face_sequence_v5_config.h"
+#endif
 #if (defined(HOJA_GCU_R4K_HOST_CAPTURE) && HOJA_GCU_R4K_HOST_CAPTURE) || \
     (defined(HOJA_GCU_R4K_HOST_CONTROL) && HOJA_GCU_R4K_HOST_CONTROL)
 #include "utilities/console_hosts.h"
@@ -972,6 +975,9 @@ static void _profiles_answer_save(bool done)
 void profiles_task(uint64_t now_us)
 {
     (void)now_us;
+#if defined(HOJA_GCU_R4K_FACE_SEQUENCE_V5) && HOJA_GCU_R4K_FACE_SEQUENCE_V5
+    face_sequence_v5_config_tick();
+#endif
 #if defined(HOJA_GCU_R4K_HOST_PROFILE) && HOJA_GCU_R4K_HOST_PROFILE
     // A later connection may retry after a previous storage failure. Only
     // this settings-core task changes the non-atomic write retry counter.

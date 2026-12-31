@@ -81,7 +81,8 @@ if(HOJA_GCU_R4K_FACE_SEQUENCE)
 endif()
 if(HOJA_GCU_R4K_FACE_SEQUENCE_V5)
   list(APPEND HOJA_COMMON_SOURCES
-    ${HOJA_LIB_ROOT}/src/input/face_sequence_v5_runtime.c)
+    ${HOJA_LIB_ROOT}/src/input/face_sequence_v5_runtime.c
+    ${HOJA_LIB_ROOT}/src/input/face_sequence_v5_config.c)
 endif()
 
 if(HOJA_GCU_R4K_TURBO OR HOJA_GCU_R4K_FACE_SEQUENCE)
